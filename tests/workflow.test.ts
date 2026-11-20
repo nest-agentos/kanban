@@ -1,6 +1,8 @@
 import {afterEach, expect, it, vi} from 'vitest';
 import {createVFS, MemoryBackend} from '@nestos/vfs-core';
 import {SeqKanbanStore, createKanbanModule, type KanbanWorkPlan, type KanbanCommand, type KanbanModuleHandle} from '../src';
+import {completeCompositePlans} from '../src/runtime/analysis-aggregation';
+import {KanbanAutomationJournal} from '../src/runtime/automation-journal';
 const closes: Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0)) await close();});
 async function fixture() {
@@ -315,4 +317,28 @@ it('settles a verified source receipt atomically for its real management task',a
     expect((await f.managerApi.item('b','schema')).item).toMatchObject({status:'completed',acceptanceResult:{scope:'source',dispatchId:'source'}});
     expect((await f.managerApi.workflow('b')).dispatches.source.outcome).toBe('accepted');
     expect((await f.managerApi.item('b','management-root')).item.status).toBe('backlog');
+});
+
+it('closes a management plan after settlement even when its child cannot satisfy a deployment dependency', async () => {
+    const f=await fixture(),admin=createKanbanModule({store:f.store,actor:{kind:'human',id:'admin'},authorize:async()=>{},log:f.log});
+    const target={system:'test',id:'work',revision:'1'},worker={kind:'service' as const,id:'worker'};
+    await f.run(admin,{type:'configure-automation',settings:{enabled:true,autoAccept:false,planner:target,executor:target,coordinator:{kind:'service',id:'manager'},worker}});
+    const child={...f.plan.items[1],workType:'subtask' as const,outputs:undefined};
+    await f.run(f.managerApi,{type:'publish-plan',plan:{...f.plan,items:[child]}});
+    const journal=new KanbanAutomationJournal(f.fs);await journal.open();
+    const ready=vi.fn(async()=>false),settled=vi.fn(async():Promise<boolean|undefined>=>true);
+    const scan=()=>completeCompositePlans(f.managerApi,journal,'b',()=>f.managerApi,ready,settled);
+    const status=async()=>(await f.managerApi.item('b',f.plan.rootItemId)).item.status;
+    await scan();
+    expect(settled).not.toHaveBeenCalled();
+    await f.run(f.worker,{type:'prepare-dispatch',itemId:child.id,dispatchId:'child'});
+    const fence=(await f.managerApi.workflow('b')).dispatches.child.fence;
+    await f.run(f.managerApi,{type:'observe-execution',dispatchId:'child',fence,outcome:'succeeded'});
+    await f.run(f.managerApi,{type:'accept-execution',dispatchId:'child',accept:true});
+    settled.mockResolvedValueOnce(false).mockResolvedValueOnce(undefined);
+    await scan();expect(await status()).not.toBe('completed');
+    await scan();expect(await status()).not.toBe('completed');
+    expect(ready).toHaveBeenCalledOnce();
+    await scan();expect(await status()).toBe('completed');
+    await scan();expect((await f.managerApi.events('b')).filter(event=>event.kind==='close-plan')).toHaveLength(1);
 });

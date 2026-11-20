@@ -18,6 +18,7 @@ export interface KanbanAutomationOptions {
     serviceFor(actor:KanbanActor):KanbanService;
     catalog():Promise<KanbanAutomationCatalog>;
     executor(context:KanbanExecutorContext):Promise<KanbanExecutionPort>;
+    settlementReady?(boardId:string,item:KanbanItem):Promise<boolean|undefined>;
     deliveryReady?(boardId:string,item:KanbanItem):Promise<boolean>;
     coordinate?(board:KanbanBoard,active:()=>boolean):Promise<void>;
     analyze?(board:KanbanBoard,item:KanbanItem,service:KanbanService,active:()=>boolean):Promise<void>;
@@ -54,7 +55,7 @@ async function scanBoards(options:KanbanAutomationOptions,bridges:Map<string,Bri
             await options.drain?.(await service.read(board.id),service);
             await planNext(options,await service.read(board.id),active);
             if(active())await bridge.scan();
-            if(active())await completeCompositePlans(options.service,options.journal,board.id,options.serviceFor,options.deliveryReady);
+            if(active())await completeCompositePlans(options.service,options.journal,board.id,options.serviceFor,options.deliveryReady,options.settlementReady);
             if(active())await options.coordinate?.(await service.read(board.id),active);
             options.log({operationId:board.id,boardId:board.id,stage:'automation.scan',result:'success',durationMs:Date.now()-started});
         }catch(error){errors.push(error);options.log({operationId:entry.id,boardId:entry.id,stage:'automation.scan',result:'failure',code:safeCode(error,'AUTOMATION_SCAN_FAILED'),durationMs:Date.now()-started});}
