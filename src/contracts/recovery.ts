@@ -6,6 +6,6 @@ export interface KanbanTaskRecovery {
     related:Array<{itemId:string;title:string;number?:number;resourceId?:string}>;
 }
 export interface KanbanTaskRecoveryRequest {
-    operationId:string;itemId:string;expectedRevision:string;action:'retry'|'retry-current'|'fix';sourceItemId?:string;confirmed?:boolean;
+    operationId:string;itemId:string;expectedRevision:string;action:'retry'|'retry-current'|'fix'|'resume-source';sourceItemId?:string;managementItemId?:string;confirmed?:boolean;
 }
 export interface KanbanTaskRecoveryResult {operationId:string;state:'pending'|'accepted';code?:string;dispatchId?:string;resourceId?:string}

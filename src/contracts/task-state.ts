@@ -17,7 +17,7 @@ export type KanbanTaskPhase = 'waiting-start' | 'analyzing' | 'queued' | 'waitin
 export interface KanbanTaskProjection {
     completion?: 'accepted' | 'waived' | 'mixed' | 'children';
     cleanupAllowed?: boolean;
-    phase: KanbanTaskPhase; reason?: string; reasonDetail?:string; startAt?: number; sessionId?: string; dispatchId?: string;
+    phase: KanbanTaskPhase; reason?: string; reasonDetail?:string; waitRevision?:number; startAt?: number; sessionId?: string; dispatchId?: string;
     actions: Array<'delete' | 'run' | 'edit' | 'cancel' | 'pause' | 'resume' | 'fix' | 'open-session' | 'resolve' | 'review'>;
 }
 export interface KanbanExecutionCheckWaiver {id:string;dispatchId:string;checks:string[];reason:string;deferredIssueId?:string;acceptance:string;actor:import('./contracts').KanbanActor;at:number}

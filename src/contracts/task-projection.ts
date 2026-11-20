@@ -4,7 +4,7 @@ import type {KanbanDispatch,KanbanItem,KanbanItemSummary,KanbanWorkflowState,Kan
 
 type Item=Pick<KanbanItem,'acceptanceResult'|'repairPending'|'executionEpoch'|'restartPending'|'deletedAt'|'id'|'status'|'createdAt'|'launch'|'analysis'|'control'|'issues'|'blocked'|'externalRefs'|'planning'>&Pick<KanbanItemSummary,'executionCheckWaivers'>;
 type Related=Pick<KanbanItemSummary,'id'|'status'>&Partial<KanbanItemSummary>;
-type Fact={phase:KanbanTaskPhase;reason?:string;reasonDetail?:string;actions?:KanbanTaskProjection['actions']};
+type Fact={phase:KanbanTaskPhase;reason?:string;reasonDetail?:string;waitRevision?:number;actions?:KanbanTaskProjection['actions']};
 export const TASK_START_DELAY_MS=300000;
 export function taskStartAt(item:Pick<Item,'createdAt'|'launch'>):number {return item.launch?.startAt??item.createdAt+TASK_START_DELAY_MS;}
 export function taskEditing(item:Pick<Item,'launch'>,now:number):boolean {return item.launch?.editing?.persistent===true||(item.launch?.editing?.expiresAt??0)>now;}
@@ -34,7 +34,7 @@ function issueFact(item:Item,dispatch?:KanbanDispatch):Fact|undefined {
     const issue=pending.find(row=>row.type==='error'&&!row.deferredChecks)??pending.find(row=>!row.deferredChecks)??pending[0];
     if(issue?.deferredChecks&&issue.handler==='parent'&&item.planning?.parentId){
         if(dispatch?.taskSlot?.waiting===false)return {phase:'running'};
-        return {phase:'waiting-input',reason:SOURCE_HANDOFF_PENDING};
+        return {phase:'waiting-input',reason:SOURCE_HANDOFF_PENDING,...(dispatch?.taskSlot?.waiting?{waitRevision:dispatch.taskSlot.revision}:{})};
     }
     if(issue?.deferredChecks)return {phase:'waiting-input',reason:FORMAL_VERIFICATION_REQUIRED,reasonDetail:issue.summary,actions:['resolve']};
     if(issue)return {phase:issue.type==='clarification'?'waiting-input':'error',reason:issue.id,...(issue.summary?{reasonDetail:issue.summary}:{}),actions:['resolve']};
