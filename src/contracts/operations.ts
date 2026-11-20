@@ -12,7 +12,7 @@ export interface KanbanItemOperation extends KanbanOperationFact {
     label:string;
     cancel?: {affected?:Array<{id:string;label:string;group?:{id:string;label:string}}>;runId:string;enabled:boolean;operationId?:string;state?:'requested'|'accepted'|'unknown'|'cancelled'|'failed'|'not-required';reason?:string;code?:string;requestedAt?:number};
     progress?: {stage:'preparing'|'waiting-context'|'running'|'reconciling'|'queued'|'cancelling';label:string;requestedAt?:number};
-    dependsOn?: string[]; skip?: {affected: Array<{id:string;label:string;group?:{id:string;label:string}}>};
+    dependsOn?: string[]; skip?: {label?:string; affected: Array<{id:string;label:string;group?:{id:string;label:string}}>};
     waiver?: {id:string;cause:'direct'|'dependency';action:string;reason:string;at:number;actor:import('./contracts').KanbanActor};
     runAction?:string; runLabel?:string; hideRun?:boolean; followUp?:{action:string;label:string;confirmation:string};
     enabled:boolean;reason?:string;attention?:KanbanOperationAttention;
@@ -31,8 +31,8 @@ export interface KanbanItemOperations {
     owner?:{boardId:string;itemId:string};
     automatic?:{attention?:KanbanOperationAttention;state:'running'|'blocked'|'completed'|'waiting-confirmation';stage:string;code?:string;waitingForTarget?:boolean;waitingForUser?:boolean};
     halted?: {runId:string;state:'cancelling'|'cancelled'};
-    waivers?: import('./operation-waiver').KanbanOperationWaiver[];
-    waiverHistory?: import('./operation-waiver').KanbanOperationWaiver[];
+    waivers?: import('./operation-waiver').KanbanDeliveryWaiver[];
+    waiverHistory?: import('./operation-waiver').KanbanDeliveryWaiver[];
     acceptance?: import('./operation-waiver').KanbanAcceptanceResult;
     skippedActions?: string[];
     revision: string; operations: KanbanItemOperation[];

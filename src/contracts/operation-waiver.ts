@@ -6,6 +6,8 @@ export interface KanbanOperationWaiver {
     dependencies: Record<string, string[]>;
     operations: Array<{id: string; cause: 'direct' | 'dependency'; previousState: string; previousRunId?: string}>;
 }
+export type KanbanScopedOperationWaiver = Omit<KanbanOperationWaiver,'dispatchId'> & {scopeId:string};
+export type KanbanDeliveryWaiver = KanbanOperationWaiver | KanbanScopedOperationWaiver;
 export interface KanbanAcceptanceResult {
     dispatchId: string; outcome: 'passed' | 'waived'; scope?: 'source'; at: number; actor: KanbanActor; waiverId?: string;
 }
