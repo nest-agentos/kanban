@@ -6,7 +6,7 @@ export const deliveryNeedsTarget=(state:State)=>!state.targetActions||state.targ
 export const deliveryComplete=(state:State|undefined):boolean=>!!state&&!state.code&&(!!state.handoff||Array.isArray(state.steps)&&state.step>=deliverySteps(state).length);
 export function deliveryNeedsAuthority(state:State):boolean {
     const steps=state.manualOrder??deliverySteps(state),action=deliverySteps(state)[state.step];
-    return !deliveryComplete(state)&&!!state.manualAfter&&steps.indexOf(action)>steps.indexOf(state.manualAfter);
+    return !deliveryComplete(state)&&(state.manualActions?.includes(action)===true||!!state.manualAfter&&steps.indexOf(action)>steps.indexOf(state.manualAfter));
 }
 /** Compatibility fields are projected for consumers, never a second persisted source of truth. */
 export async function reportDelivery(options:Options,state:State):Promise<void> {

@@ -269,3 +269,19 @@ it('releases proven preparation failures without reacquiring the target on later
  expect(await f.journal.get(storageKey)).toMatchObject({code:'PREPARATION_FAILED',step:0});
  expect(await f.journal.get('automatic-target:'+JSON.stringify('project'))).toMatchObject({itemId:'next'});
 });
+
+it('waits for management merge and acceptance receipts and continues automated build and deployment between them',async()=>{
+ const f=await fixture(),scanner=automaticDelivery(f.options);
+ f.options.plan=async()=>({ordering:'configured',steps:['analyze','merge','build','deploy','accept','cleanup'],manualActions:['merge','accept']});
+ for(let n=0;n<4;n++)await scanner.scan();
+ expect(f.run.mock.calls.map(row=>row[1].action)).toEqual(['analyze']);
+ expect(f.options.report.mock.calls.at(-1)?.[0]).toMatchObject({step:1,waitingForUser:true});
+ f.jobs.set('merge',{id:'merge',runId:'manual-merge',state:'succeeded'});
+ for(let n=0;n<7;n++)await scanner.scan();
+ expect(f.run.mock.calls.map(row=>row[1].action)).toEqual(['analyze','build','deploy']);
+ expect(f.options.cleanup).not.toHaveBeenCalled();
+ expect(f.options.report.mock.calls.at(-1)?.[0]).toMatchObject({step:4,waitingForUser:true});
+ f.jobs.set('accept',{id:'accept',runId:'formal-checks-passed',state:'succeeded'});
+ await scanner.scan();await scanner.scan();
+ expect(f.options.cleanup).toHaveBeenCalledOnce();
+});

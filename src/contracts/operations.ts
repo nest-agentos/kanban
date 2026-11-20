@@ -25,6 +25,7 @@ export interface KanbanItemOperations {
     pluginId?:string;
     plugins?:Array<{id:string;version:string;label:string;view:KanbanItemOperations}>;
     code?:string;
+    verificationChecks?:string[];
     /** Host-owned operation scopes share the same task owner and retain independent receipts. */
     scopes?:Array<{id:string;label:string;contributors:Array<{itemId:string;title:string}>;view:KanbanItemOperations}>;
     owner?:{boardId:string;itemId:string};

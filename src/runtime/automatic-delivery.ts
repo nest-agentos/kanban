@@ -1,4 +1,4 @@
-import {deliveryKey as key,deliverySteps as actions,deliveryComplete as settledDelivery,deliveryNeedsTarget,deliveryStatus,reportDelivery} from './automatic-delivery-state';
+import {deliveryKey as key,deliverySteps as actions,deliveryComplete as settledDelivery,deliveryNeedsTarget,deliveryNeedsAuthority,deliveryStatus,reportDelivery} from './automatic-delivery-state';
 import type {AutomaticDeliveryState as State,AutomaticDeliveryOptions as Options} from './automatic-delivery-types';
 import {refreshAutomaticAnalysis,recordAutomaticFailure} from './automatic-reanalysis';
 import {selectDeliverySteps} from './delivery-policy';
@@ -58,9 +58,9 @@ async function prepareState(options:Options,board:KanbanBoard,item:KanbanItem,wo
     if(previous&&previous.executionId!==executionId){await options.journal.update('automatic-delivery-history:'+previous.id,old=>old??previous);await releaseDeliveryTarget(options,previous);}
     const state=await options.journal.update<State>(key(board.id,item.id,options.scopeId),old=>{
         const targetActions=old?.targetActions??options.policy.targetActions;
-        if(old?.executionId!==executionId)return {id,target,targetActions:options.policy.targetActions,ordering:plan?.ordering,scopeId:options.scopeId,boardId:board.id,itemId:item.id,executionId,step:0,steps:selected,manualAfter:plan?.manualAfter,manualOrder:plan?.steps,requests:{}};
+        if(old?.executionId!==executionId)return {id,target,targetActions:options.policy.targetActions,ordering:plan?.ordering,scopeId:options.scopeId,boardId:board.id,itemId:item.id,executionId,step:0,steps:selected,manualAfter:plan?.manualAfter,manualOrder:plan?.steps,manualActions:plan?.manualActions,requests:{}};
         const ordered=selectDeliverySteps(old.steps??options.policy.steps,options.policy.steps,old.ordering),changed=JSON.stringify(ordered)!==JSON.stringify(old.steps??options.policy.steps);
-        return {...old,targetActions,...(!old.target&&target?{target}:{}),...(!old.steps||changed?{steps:ordered,...(changed?{step:0}:{})}: {})};
+        return {...old,targetActions,manualActions:plan?.manualActions,...(!old.target&&target?{target}:{}),...(!old.steps||changed?{steps:ordered,...(changed?{step:0}:{})}: {})};
     });
     if(previous&&!previous.targetActions&&state.targetActions)options.journal.diagnostic({operationId:state.id,boardId:board.id,itemId:item.id,
         stage:'automatic.target.policy-migrate',result:'success',count:state.targetActions.length,durationMs:0});
@@ -131,7 +131,8 @@ async function advance(options:Options,state:State,manualOrder?:string[]) {
     if(entry?.state==='succeeded'&&(entry.runId||action===options.policy.handoffAction)){
         await options.journal.update<State>(storageKey,old=>({...old!,step:old!.step+1,...(entry.runId!==id?{resolvedBy:entry.runId}:{})}));return;
     }
-    if(state.manualAfter&&(manualOrder??actions(state)).indexOf(action)>(manualOrder??actions(state)).indexOf(state.manualAfter)) {
+    if(deliveryNeedsAuthority({...state,manualOrder:manualOrder??state.manualOrder})) {
+        if(state.manualActions?.includes(action)&&(!entry?.enabled||entry.progress||['running','unknown','cancelling'].includes(entry.state)))return;
         await releaseDeliveryTarget(options,state);
         if(state.reportedBoundary!==action){const waiting=await options.journal.update<State>(storageKey,old=>({...old!,reportedBoundary:action}));await reportDelivery(options,waiting);}
         return;
