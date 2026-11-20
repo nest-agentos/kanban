@@ -35,7 +35,8 @@ export async function finishReviewCleanup(options:ReviewCleanupPorts,board:strin
         options.log({operationId,stage:'operation.cleanup',result:'success',durationMs:Date.now()-started});return done;
     } catch(error){
         const code=safeCode(error,'OPERATION_CLEANUP_FAILED');
-        if(options.cleanupReview&&previous?.reviewState!=='reviewed'){
+        const reviewAllowed=(error as {cleanupReviewAllowed?:boolean})?.cleanupReviewAllowed!==false;
+        if(options.cleanupReview&&reviewAllowed&&previous?.reviewState!=='reviewed'){
             const review=await options.journal.update<ReviewCleanup>(key,old=>({...old!,state:'running',code:undefined,reviewState:'pending',reviewCode:code}));
             await submitReview(options,key,{...review,boardId:board,itemId:item,scopeId:options.scopeId});return false;
         }

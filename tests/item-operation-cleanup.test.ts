@@ -1,6 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {createVFS,MemoryBackend} from '@nestos/vfs-core';
-import {KanbanAutomationJournal,finishReviewCleanup,reviewCleanupKey,type ReviewCleanup} from '@nestos/kanban/integration';
+import {KanbanAutomationJournal,finishReviewCleanup,requestReviewCleanupRetry,reviewCleanupKey,type ReviewCleanup} from '@nestos/kanban/integration';
 const closes:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0))await close();});
 async function fixture(){
@@ -42,4 +42,22 @@ it('reports a verified missing review capability instead of waiting forever',asy
  f.cleanupReview.mockRejectedValue(Object.assign(Error('no original manager'),{code:'MANAGEMENT_SESSION_NOT_READY',cleanupReviewUnavailable:true}));
  expect(await finishReviewCleanup(f,'board','item','merge')).toBe(false);
  expect(await f.journal.get(reviewCleanupKey('board','item','scope'))).toMatchObject({state:'failed',reviewState:'reviewed',code:'MANAGEMENT_SESSION_NOT_READY'});
+});
+
+it('rechecks a failed precondition on explicit retry and keeps the original retry receipt',async()=>{
+ const f=await fixture(),key=reviewCleanupKey('board','item','scope');
+ f.cleanup.mockRejectedValueOnce(Object.assign(Error('Integration unavailable'),{
+  code:'WORKTREE_NOT_INTEGRATED',cleanupPrecondition:true,cleanupReviewAllowed:false}));
+ expect(await finishReviewCleanup(f,'board','item','merge')).toBe(false);
+ const rejected=await f.journal.get<ReviewCleanup>(key);
+ expect(rejected).toMatchObject({state:'failed',code:'WORKTREE_NOT_INTEGRATED',retryFresh:true});
+ expect(f.cleanupReview).not.toHaveBeenCalled();
+ await requestReviewCleanupRetry(f,'board','item','merge','manual-retry','frozen-request');
+ await requestReviewCleanupRetry(f,'board','item','merge','manual-retry','frozen-request');
+ expect(f.cleanup).toHaveBeenCalledOnce();
+ expect(await finishReviewCleanup(f,'board','item','merge')).toBe(true);
+ const settled=await f.journal.get<ReviewCleanup>(key);
+ expect(settled).toMatchObject({state:'succeeded',attempt:1,retryReceipts:{'manual-retry':'frozen-request'}});
+ expect(settled?.operationId).not.toBe(rejected?.operationId);
+ expect(f.cleanup).toHaveBeenCalledTimes(2);
 });
