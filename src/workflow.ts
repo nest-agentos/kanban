@@ -8,10 +8,11 @@ import {identity, requireValue} from './rules';
 import {principal} from './identity';
 import {publishPlan, requireCoordinator, type ApplyWorkCommand} from './workflow-plans';
 import {catalog} from './planning';
+import {requireTaskCapacity,selectTaskSlot,taskSlotAvailable} from './task-capacity';
 import {executionObservationChanged} from './execution-observation';
 import {continueExecution} from './workflow-continuation';
 export function isWorkflowCommand(command: KanbanCommand): command is KanbanWorkflowCommand {
-    return ['publish-plan','prepare-dispatch','continue-execution','observe-execution','accept-execution','waive-operations'].includes(command.type);
+    return ['publish-plan','prepare-dispatch','continue-execution','reserve-task-slot','observe-execution','accept-execution','waive-operations'].includes(command.type);
 }
 /** Plan definitions and live admissions cannot be bypassed by ordinary board commands. */
 export function protectWorkflowItem(state: KanbanState, command: KanbanCommand): void {
@@ -33,6 +34,7 @@ export function applyWorkflow(state: KanbanState, command: KanbanWorkflowCommand
     if (command.type === 'publish-plan') publishPlan(state,command.plan,actor,apply);
     else if (command.type === 'prepare-dispatch') prepare(state,command,actor,now,apply);
     else if (command.type === 'continue-execution') {requireValue(!state.board.executionControl?.paused, 'BOARD_EXECUTION_PAUSED'); continueExecution(state, command, actor, now, apply);}
+    else if (command.type === 'reserve-task-slot') reserveTaskSlot(state,command,actor);
     else if (command.type === 'observe-execution') changed = observe(state,command,actor,now);
     else if(command.type==='waive-operations')waiveOperations(state,command,actor,now);
     else accept(state,command,actor,now,apply);
@@ -75,7 +77,9 @@ function observe(state: KanbanState, command: Extract<KanbanWorkflowCommand,{typ
     }
     const outputs=command.outputs ?? [];validateOutputs(outputs);
     if (['running', 'unknown'].includes(command.outcome)) item.owner!.leaseUntil = Math.max(item.owner!.leaseUntil, now + state.board.policy.leaseMs);
-    if (!executionObservationChanged(dispatch, command)) return false;
+    const taskSlot=selectTaskSlot(item,dispatch,command.taskSlot);
+    if (!executionObservationChanged(dispatch, {...command,taskSlot})) return false;
+    if(taskSlot)dispatch.taskSlot=taskSlot;
     if(command.outcome==='succeeded') {
         const required=state.workflow!.plans[dispatch.planId].definitions[item.id].outputs;
         requireValue(required.every(name=>outputs.some(output=>output.name===name)),'REQUIRED_OUTPUT_MISSING');
@@ -86,6 +90,15 @@ function observe(state: KanbanState, command: Extract<KanbanWorkflowCommand,{typ
     }
     dispatch.outcome=command.outcome==='succeeded'&&state.board.policy.review==='assignee'?'accepted':command.outcome;dispatch.code=command.code;item.updatedAt=now;item.revision++;dispatch.itemRevision=item.revision;
     return true;
+}
+function reserveTaskSlot(state:KanbanState,command:Extract<KanbanWorkflowCommand,{type:'reserve-task-slot'}>,actor:KanbanActor):void {
+    requireCoordinator(state,actor);
+    requireValue(!state.board.lifecycle&&!state.board.executionControl?.paused,'BOARD_EXECUTION_PAUSED');
+    const dispatch=activeDispatch(state,command.dispatchId),item=state.board.items.find(row=>row.id===dispatch.itemId)!;
+    requireValue(dispatch.fence===command.fence&&item.owner?.token===dispatch.fence&&item.control?.action!=='cancel','STALE_EXECUTION_RESULT');
+    if(!taskSlotAvailable(item,dispatch))return;
+    requireTaskCapacity(state,item,dispatch.principal);
+    dispatch.taskSlot={...dispatch.taskSlot!,reserved:true};
 }
 function accept(state: KanbanState, command: Extract<KanbanWorkflowCommand,{type:'accept-execution'}>, actor: KanbanActor, now:number, apply: ApplyWorkCommand): void {
     requireCoordinator(state,actor);const dispatch=activeDispatch(state,command.dispatchId);

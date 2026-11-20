@@ -75,7 +75,7 @@ export type KanbanCommand = import('./task-restart').RepairDependencyCommand | i
     | {type:'request-board-stop'; controlId:string; intent:'cancel'|'delete'; mode:'drain'|'cancel'}
     | {type:'observe-board-stop'; controlId:string; phase:'waiting'|'ready'|'blocked'; code?:string}
     | {type: 'delete-board'}
-    | {type: 'set-board-control'; mode?: 'automatic' | 'manual'; paused?: boolean}
+    | {type: 'set-board-control'; mode?: 'automatic' | 'manual'; paused?: boolean; maxConcurrentTasks?: number | null}
     | {type: 'edit-item'; itemId: string; title: string; responsibility: string; acceptance: string}
     | {type:'configure-board-settings';settings:Record<string,string>}
     | {type: 'configure-automation'; settings: import('./automation').KanbanAutomationSettings}

@@ -1,6 +1,7 @@
 import type {KanbanClient,KanbanItem,KanbanDispatch} from '../contracts';
 import type {KanbanAutomationJournal} from './automation-journal';
 import {requireValue} from '../rules';
+import {isTaskCapacityError,reserveWaitingTaskSlot} from './task-slot';
 export interface KanbanTaskReply {itemId:string;attemptId:string;replyTo:string;operationId:string;content:string}
 export type FrozenReply<T=unknown> = T & {phase?:'prepared'|'submitting'|'cancelling'|'cancelled';boardId:string;request:KanbanTaskReply;sessionId:string};
 export interface KanbanReplyPort<T> {
@@ -17,6 +18,7 @@ export function taskReplies<T>(service:KanbanClient,journal:KanbanAutomationJour
         if(await journal.get('task-reply-delivered:'+request.operationId))return;
         const frozen=await freezeReply(service,journal,port,boardId,request);
         await journal.update<string[]>('task-reply-index',previous=>previous?.includes(request.operationId)?previous:[...previous??[],request.operationId]);
+        await reserveWaitingTaskSlot(service,journal,boardId,request.attemptId,request.operationId);
         const claimed = await journal.claim('task-reply:' + request.operationId);
         const current = (await journal.get<FrozenReply<T>>('task-reply:' + request.operationId))!;
         if (current.phase === 'cancelled' || current.phase === 'cancelling') return;
@@ -26,7 +28,8 @@ export function taskReplies<T>(service:KanbanClient,journal:KanbanAutomationJour
     return Object.assign(replyTask,{async scan(){
         for(const id of await journal.get<string[]>('task-reply-index')??[]) {
             if(await journal.get('task-reply-delivered:'+id)||await journal.get('task-reply-cancelled:'+id))continue;
-            const saved=await journal.get<FrozenReply<T>>('task-reply:'+id);if(saved&&!['cancelling','cancelled'].includes(saved.phase??'') && !(await service.read(saved.boardId)).lifecycle)await replyTask(saved.boardId,saved.request);
+            const saved=await journal.get<FrozenReply<T>>('task-reply:'+id);if(saved&&!['cancelling','cancelled'].includes(saved.phase??'') && !(await service.read(saved.boardId)).lifecycle)
+                try {await replyTask(saved.boardId,saved.request);} catch(error) {if(!isTaskCapacityError(error))throw error;}
         }
     }});
 }

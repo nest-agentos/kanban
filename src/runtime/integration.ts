@@ -70,3 +70,5 @@ export {createOperationPluginRegistry,type KanbanOperationPlugin,type KanbanOper
 export {initializeResourceIndex,indexResourceJob,resourceJobIndex,type ResourceJobJournal} from './resource-operation-index';
 
 export {recordReadSource as createRecordReadSource} from './record-read-source';
+
+export {reserveWaitingTaskSlot} from './task-slot';

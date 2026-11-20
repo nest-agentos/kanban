@@ -11,7 +11,9 @@ export interface KanbanWorkPlan {
     sealed: boolean; items: KanbanWorkDefinition[];
 }
 export interface KanbanPublishedPlan extends Omit<KanbanWorkPlan, 'items'> {itemIds: string[]; definitions: Record<string, {digest: string; inputs: KanbanWorkDefinition['inputs']; outputs: string[]}>}
+export interface KanbanTaskSlotObservation {revision: number; waiting: boolean}
 export interface KanbanDispatch {
+    taskSlot?: KanbanTaskSlotObservation & {reserved?: true};
     executionEpoch?:string;
     continuation?: {previousDispatchId: string; instruction?: string};
     controlCapabilities?: {pause:'boundary'|'none';resume:boolean};
@@ -27,5 +29,6 @@ export type KanbanWorkflowCommand =
     | {type: 'continue-execution'; previousDispatchId: string; dispatchId: string; instruction?: string}
     | {type: 'publish-plan'; plan: KanbanWorkPlan}
     | {type: 'prepare-dispatch'; itemId: string; dispatchId: string; trigger?: 'manual' | 'automatic'; estimate?: KanbanEstimate}
-    | {type: 'observe-execution'; dispatchId: string; fence: string; outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled'; outputs?: KanbanArtifactRef[]; code?: string; executionSessionId?: string; controlCapabilities?: {pause:'boundary'|'none';resume:boolean}}
+    | {type: 'reserve-task-slot'; dispatchId: string; fence: string}
+    | {type: 'observe-execution'; dispatchId: string; fence: string; outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled'; outputs?: KanbanArtifactRef[]; code?: string; executionSessionId?: string; taskSlot?: KanbanTaskSlotObservation; controlCapabilities?: {pause:'boundary'|'none';resume:boolean}}
     | {type: 'accept-execution'; dispatchId: string; accept: boolean; waiverId?: string};

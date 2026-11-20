@@ -2,13 +2,14 @@ import {boardAllowsStart} from './contracts/board-control';
 import {taskDue} from './contracts/task-projection';
 import {sha256HexSync, randomUUID} from './utils';
 import type {IFileSystem} from '@nestos/vfs-core';
-import type {KanbanDispatch, KanbanService, KanbanItem, KanbanArtifactRef, KanbanPrincipal, KanbanEstimate} from './contracts';
+import type {KanbanDispatch, KanbanService, KanbanItem, KanbanArtifactRef, KanbanPrincipal, KanbanEstimate, KanbanTaskSlotObservation} from './contracts';
 import {KanbanError} from './ports';
 import {executionObservationChanged} from './execution-observation';
 
 export interface KanbanExecutionObservation {
     controlCapabilities?: {pause:'boundary'|'none';resume:boolean};
     executionSessionId?: string;
+    taskSlot?: KanbanTaskSlotObservation;
     outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled';
     outputs?: KanbanArtifactRef[]; code?: string;
 }
@@ -177,7 +178,7 @@ async function settle(options: KanbanExecutionBridgeOptions, dispatch: KanbanDis
     const board=await options.service.read(options.boardId), item=board.items.find(item=>item.id===dispatch.itemId);
     const renew=['running','unknown'].includes(result.outcome) && (item?.owner?.leaseUntil ?? 0) <= Date.now() + board.policy.leaseMs / 2;
     if(!renew&&!executionObservationChanged(current,result)) return;
-    const {outcome,outputs,code,executionSessionId,controlCapabilities}=result, observation={outcome,...(controlCapabilities?{controlCapabilities}:{}),...(executionSessionId?{executionSessionId}:{}),...(outputs?{outputs}:{}),...(code?{code}:{})};
+    const {outcome,outputs,code,executionSessionId,controlCapabilities,taskSlot}=result, observation={outcome,...(taskSlot?{taskSlot}:{}),...(controlCapabilities?{controlCapabilities}:{}),...(executionSessionId?{executionSessionId}:{}),...(outputs?{outputs}:{}),...(code?{code}:{})};
     const digest=sha256HexSync(JSON.stringify(observation));
     await options.service.execute(board.id,{operationId:`settle:${dispatch.id}:${digest}:${board.revision}`,expectedRevision:board.revision,
         command:{type:'observe-execution',dispatchId:dispatch.id,fence:dispatch.fence,...observation}});

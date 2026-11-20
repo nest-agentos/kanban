@@ -8,7 +8,7 @@ async function fixture() {
     const fs=await manager.openFileSystem('/'),store=await SeqKanbanStore.open(fs);
     const log=vi.fn(), verifyOutputs=vi.fn(async (_input: unknown)=>true); const api=(id:string)=>createKanbanModule({store,actor:{kind:'service',id},authorize:async()=>{},verifyOutputs,log});
     const managerApi=api('manager'),worker=api('worker');
-    await managerApi.create({id:'b',title:'Work',scope:{kind:'system'},members:[{kind:'service',id:'manager',responsibility:'Manage',roles:['coordinator','reviewer']},{kind:'service',id:'worker',responsibility:'Build',roles:['worker']},{kind:'human',id:'reviewer',responsibility:'Review',roles:['reviewer']},{kind:'service',id:'other-manager',responsibility:'Other',roles:['coordinator']}],policy:{requireEstimate:false,review:'independent'}});
+    await managerApi.create({id:'b',title:'Work',scope:{kind:'system'},members:[{kind:'service',id:'manager',responsibility:'Manage',roles:['coordinator','reviewer']},{kind:'service',id:'worker',responsibility:'Build',roles:['worker']},{kind:'human',id:'reviewer',responsibility:'Review',roles:['reviewer']},{kind:'human',id:'admin',responsibility:'Schedule',roles:['coordinator']},{kind:'service',id:'other-manager',responsibility:'Other',roles:['coordinator']}],policy:{requireEstimate:false,review:'independent'}});
     let serial=0;
     const run=async(service:KanbanModuleHandle,command:KanbanCommand)=>service.execute('b',{operationId:`op-${++serial}`,expectedRevision:(await service.read('b')).revision,command});
     await run(managerApi,{type:'create-item',item:{id:'management-root',taskType:'coordination',title:'Manage work',responsibility:'Coordinate',acceptance:'All children accepted'}});
@@ -268,4 +268,35 @@ it('rolls back every hold when a selected task has already started',async()=>{
  const before=await f.store.read('b'),record=await reviewer.record('b','d');
  await expect(f.run(reviewer,{type:'begin-record-edit',recordId:'d',recordRevision:record.revision,editId:'discussion-edit',items:(await reviewer.read('b')).items.filter(item=>['a','b'].includes(item.id)).map(item=>({id:item.id,revision:item.revision}))})).rejects.toMatchObject({code:'TASK_DEFINITION_FROZEN'});
  expect(await f.store.read('b')).toEqual(before);
+});
+
+it('admits eight tasks with one automation worker and resumes only when an idle blocked task has capacity',async()=>{
+    const f=await fixture(),admin=createKanbanModule({store:f.store,actor:{kind:'human',id:'admin'},authorize:async()=>{},log:f.log});
+    const target={system:'test',id:'work',revision:'1'},worker={kind:'service' as const,id:'worker'};
+    const limit=(maxConcurrentTasks:number)=>f.run(admin,{type:'set-board-control',maxConcurrentTasks});
+    await f.run(admin,{type:'configure-automation',settings:{enabled:true,autoAccept:false,planner:target,executor:target,coordinator:{kind:'service',id:'manager'},worker}});
+    const items=Array.from({length:9},(_,index)=>({id:'task-'+index,title:'Work',responsibility:'Implement',acceptance:'Verify',assignee:worker,dependsOn:[]}));
+    await f.run(f.managerApi,{type:'publish-plan',plan:{...f.plan,items}});
+    const dispatch=(index:number)=>f.run(f.worker,{type:'prepare-dispatch',itemId:'task-'+index,dispatchId:'d'+index});
+    await dispatch(0);
+    await expect(dispatch(1)).rejects.toMatchObject({code:'ASSIGNEE_WIP_LIMIT'});
+    await expect(limit(0)).rejects.toMatchObject({code:'INVALID_LIMIT'});
+    await limit(8);
+    for(let i=1;i<8;i++)await dispatch(i);
+    const {d0,d1}=(await admin.workflow('b')).dispatches;
+    const reserve=()=>f.run(admin,{type:'reserve-task-slot',dispatchId:'d0',fence:d0.fence});
+    const observe=(revision:number,waiting:boolean)=>f.run(f.managerApi,{type:'observe-execution',dispatchId:'d0',fence:d0.fence,outcome:'running',taskSlot:{revision,waiting}});
+    await f.run(f.managerApi,{type:'report-issue',itemId:'task-0',issue:{id:'pause',attemptId:'d0',type:'clarification'}});
+    await observe(1,false);
+    await expect(dispatch(8)).rejects.toMatchObject({code:'WIP_LIMIT'});
+    await observe(2,true);
+    await dispatch(8);
+    await expect(reserve()).rejects.toMatchObject({code:'WIP_LIMIT'});
+    await f.run(f.managerApi,{type:'observe-execution',dispatchId:'d1',fence:d1.fence,outcome:'succeeded'});
+    await reserve();
+    await observe(2,true);
+    expect((await admin.workflow('b')).dispatches.d0.taskSlot).toMatchObject({revision:2,reserved:true});
+    await observe(3,false);
+    expect((await admin.workflow('b')).dispatches.d0.taskSlot).toEqual({revision:3,waiting:false});
+    expect((await admin.item('b','task-0')).item.owner?.token).toBe(d0.fence);
 });

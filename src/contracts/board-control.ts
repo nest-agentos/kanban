@@ -3,6 +3,7 @@ import type {KanbanBoard, KanbanItem} from './contracts';
 export interface KanbanBoardControl {
     mode: 'automatic' | 'manual'; paused: boolean;
     controls: Record<string, string>;
+    maxConcurrentTasks?: number;
 }
 /** Manual mode still honors an explicit per-task run request. */
 export function boardAllowsStart(board: Pick<KanbanBoard, 'executionControl' | 'lifecycle'>, item?: Pick<KanbanItem, 'launch'>): boolean {
