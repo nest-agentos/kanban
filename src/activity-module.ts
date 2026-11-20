@@ -44,6 +44,7 @@ export function createKanbanActivityModule(options: KanbanActivityModuleOptions)
 function forwardCore(service: CoreHandle, track: <T>(run: () => Promise<T>) => Promise<T>): Omit<CoreHandle, 'related' | 'quiesce' | 'dispose'> {
     return {
         create: (input) => track(() => service.create(input)),
+        assertBoardReadable:id=>track(()=>service.assertBoardReadable!(id)),
         read: (id) => track(() => service.read(id)),
         list: () => track(() => service.list()),
         catalog: () => track(() => service.catalog()),

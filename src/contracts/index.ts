@@ -69,3 +69,6 @@ export type {KanbanRecordDraftRemovalRequest,KanbanRecordDraftRemovalResult} fro
 export type {KanbanRecordDelivery} from './verification';
 
 export {FORMAL_VERIFICATION_REQUIRED,SOURCE_HANDOFF_PENDING,validVerificationChecks} from './verification';
+
+export {DEFAULT_KANBAN_BOARD_QUERY} from './activity';
+export type {KanbanBoardPageSnapshot} from './activity';

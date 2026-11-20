@@ -134,7 +134,7 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
         requireValue(decoded.revision === state.board.revision && decoded.filter === digest, 'CURSOR_STALE');
         offset = decoded.offset; requireValue(Number.isSafeInteger(offset) && offset >= 0, 'INVALID_CURSOR');
     }
-    const matched = summaries.filter(record => (query.includeDeleted || record.deletedAt === undefined) && (query.includeArchived || record.archivedAt===undefined) && (!query.kind || query.kind === record.kind)
+    const matched = summaries.filter(record => (query.includeDeleted || record.deletedAt === undefined) && (query.archivedOnly?record.archivedAt!==undefined:query.includeArchived||record.archivedAt===undefined) && (!query.kind || query.kind === record.kind)
         && (!query.resource || record.externalRefs?.some(ref=>ref.system===query.resource!.system&&ref.id===query.resource!.id))
         && (!query.itemId || record.itemIds.includes(query.itemId)) && (!query.status || query.status === record.status))
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));

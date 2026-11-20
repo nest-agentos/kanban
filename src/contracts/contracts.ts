@@ -118,6 +118,8 @@ export interface KanbanService {
     record(boardId: string, recordId: string): Promise<KanbanProjectRecord>;
     currentPrincipal(): Promise<KanbanPrincipal>;
     create(board: KanbanBoardInput): Promise<KanbanBoard>;
+    /** Authorize a board-scoped read without hydrating coordination bodies. */
+    assertBoardReadable?(boardId:string):Promise<void>;
     /** Full coordination snapshot; user-facing lists should use query(). */
     read(boardId: string): Promise<KanbanBoard>;
     list(): Promise<KanbanBoard[]>;

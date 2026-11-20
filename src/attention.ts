@@ -18,19 +18,23 @@ export function recordAttention(state:KanbanState,items:KanbanItemSummary[],reco
     const known=new Set(items.map(item=>item.id)),now=Date.now();
     const all=[...items,...(state.archiveIndex??[]).filter(row=>!known.has(row.id))];
     const byId=new Map(all.map(item=>[item.id,item]));
-    const progressPhases=new Map(all.filter(item=>item.deletedAt===undefined).map(item=>[item.id,projectKanbanTask(item,state.workflow,now,all)]));
-    const phases=new Map([...progressPhases].filter(([id])=>byId.get(id)?.archivedAt===undefined));
+    const progressPhases=new Map<string,KanbanTaskProjection>();
+    const projectedTask=(id:string):KanbanTaskProjection|undefined=>{
+        const prior=progressPhases.get(id),item=byId.get(id);
+        if(prior||!item||item.deletedAt!==undefined)return prior;
+        const projected=projectKanbanTask(item,state.workflow,now,all);progressPhases.set(id,projected);return projected;
+    };
     const children=new Map<string,string[]>();for(const item of all)if(item.planning.parentId)children.set(item.planning.parentId,[...children.get(item.planning.parentId)??[],item.id]);
     return records.map(record=>{
         const roots=record.archivedAt===undefined?record.itemIds.filter(id=>byId.get(id)?.archivedAt===undefined):record.itemIds;
         const ids=new Set(roots.length?roots:record.itemIds);for(const id of ids)for(const child of children.get(id)??[])ids.add(child);
-        const attentionTasks=[...ids].flatMap(id=>pendingTask(byId.get(id),phases.get(id)));
+        const attentionTasks=[...ids].flatMap(id=>byId.get(id)?.archivedAt===undefined?pendingTask(byId.get(id),projectedTask(id)):[]);
         const pending=attentionTasks.map(task=>task.phase);
         const attention=record.deletedAt!==undefined||record.archivedAt!==undefined?undefined:record.status==='draft'?'review'
             :pending.includes('waiting-input')?'waiting-input':pending.some(phase=>phase==='error'||phase==='unknown')?'error':undefined;
         const target=attention?attentionTasks.find(task=>attention==='waiting-input'?task.phase==='waiting-input':attention==='error'?task.phase==='error'||task.phase==='unknown':false)?.itemId:undefined;
-        const reason=target?phases.get(target)?.reason:undefined;
-        const facts=[...ids].flatMap(id=>{const item=byId.get(id),task=progressPhases.get(id);return item&&task?[{item,task}]:[];});
+        const reason=target?projectedTask(target)?.reason:undefined;
+        const facts=[...ids].flatMap(id=>{const item=byId.get(id),task=projectedTask(id);return item&&task?[{item,task}]:[];});
         const progress=record.kind==='decision'?recordProgress({...record,itemIds:roots.length?roots:record.itemIds},facts):undefined,completed=progress?.state==='completed';
         return {...record,...(progress?{progress}:{}),attentionTasks:!completed&&record.archivedAt===undefined&&record.deletedAt===undefined?attentionTasks:[],attention:completed?undefined:attention,attentionItemId:completed?undefined:target,attentionCode:!completed&&reason&&/^[A-Z][A-Z0-9_]{0,79}$/.test(reason)?reason:undefined};
     });

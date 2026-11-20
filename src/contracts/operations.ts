@@ -26,6 +26,7 @@ export interface KanbanItemOperations {
     plugins?:Array<{id:string;version:string;label:string;view:KanbanItemOperations}>;
     code?:string;
     verificationChecks?:string[];
+    deliveryChoices?:{action:string;steps:Array<{id:string;label:string}>};
     /** Host-owned operation scopes share the same task owner and retain independent receipts. */
     scopes?:Array<{id:string;label:string;contributors:Array<{itemId:string;title:string}>;view:KanbanItemOperations}>;
     owner?:{boardId:string;itemId:string};
@@ -45,6 +46,7 @@ export interface KanbanItemOperationRequest {
     cancel?: {runId:string};
     reconcile?: {runId:string};
     skip?: {action:string;reason:string;affected:string[]};
+    deliveryThrough?:string;
     selections?: Record<string, string>; confirmed?: boolean; followUp?:string;
 }
 export interface KanbanItemOperationBinding {

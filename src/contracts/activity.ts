@@ -8,6 +8,14 @@ export interface KanbanExecutionSession {
     lastActivityAt?: number; observedAt?: number; stale: boolean; recent: boolean; code?: string;
 }
 export interface KanbanPlanningSession extends KanbanExecutionSession {itemId: string; analysisId: string; coordination?:{id:string;state:string;code?:string;summary?:string;suggestions?:Array<{itemId:string;action:string;reason:string}>}}
+export const DEFAULT_KANBAN_BOARD_QUERY={view:'all',excludeArchived:true,groupBy:'management',limit:50} as const;
+export interface KanbanBoardPageSnapshot {
+    page:KanbanSessionItemPage;
+    boards:import('./contracts').KanbanBoardSummary[];
+    resources?:import('./record-execution').KanbanRecordResource[];
+    resourceCode?:string;
+}
+
 export interface KanbanSessionActivityQuery extends KanbanItemQuery {execution?: 'all' | 'running' | 'recent' | 'active'}
 export interface KanbanSessionItemSummary extends KanbanItemSummary {execution?: KanbanExecutionSession}
 export interface KanbanSessionItemPage extends Omit<KanbanItemPage,'items'|'attentionItems'|'groups'> {groups?:Array<{parentId:string;total:number;items:KanbanSessionItemSummary[]}>;attentionItems?:KanbanSessionItemSummary[];items: KanbanSessionItemSummary[]}

@@ -41,7 +41,9 @@ class KanbanModule implements KanbanService {
         const known = suggestions().items.filter(row => !rows.some(entry => entry.id === row.id));
         return suggestionPage(state.board.revision, [...rows, ...known], snapshot);
     });
-    records = (boardId: string, query?: import('./contracts').KanbanRecordQuery) => this.guard(this.id(), boardId, 'records', async () => {const view = await this.readView(boardId); return structuredClone(queryRecords(view.state,query,recordAttention(view.state,view.items,view.records)));});
+    records = (boardId: string, query?: import('./contracts').KanbanRecordQuery) => this.guard(this.id(), boardId, 'records', async () => {const {state,items,records}=await this.readView(boardId);
+        const page=queryRecords(state,query,records);
+        return structuredClone({...page,items:page.items.length?recordAttention(state,items,page.items):[]});});
     record = (boardId: string, recordId: string) => this.guard(this.id(), boardId, 'record', async () => {
         identity(recordId); const record = (await this.readEntity(boardId, 'record', recordId)).value as import('./contracts').KanbanProjectRecord | undefined;
         requireValue(record, 'RECORD_NOT_FOUND'); return structuredClone(record);
@@ -58,6 +60,7 @@ class KanbanModule implements KanbanService {
             return structuredClone(state.board);
         });
     };
+    assertBoardReadable = (boardId:string):Promise<void> => this.guard(this.id(),boardId,'board.readable',async()=>{await this.readView(boardId);});
     read = (boardId: string): Promise<KanbanBoard> => this.guard(this.id(), boardId, 'read',
         async () => structuredClone((await this.readState(boardId)).board));
     catalog = () => this.guard(this.id(), undefined, 'catalog', async () => {

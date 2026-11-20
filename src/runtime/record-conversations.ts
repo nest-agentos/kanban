@@ -126,7 +126,12 @@ class RecordConversations {
         }
     }
     private async closeWatch(id:string):Promise<void> {const watch=this.watches.get(id);if(watch){try{await(await watch)();}finally{this.watches.delete(id);this.watchKeys.delete(id);}}}
-    recordConversations=async(boardId:string)=>{await this.options.service.read(boardId);return (await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>value.boardId===boardId&&value.clearedAt===undefined)).map(row=>publicView(row.value));};
+    recordConversations=async(boardId:string)=>{
+        const {service,journal}=this.options;
+        if(service.assertBoardReadable)await service.assertBoardReadable(boardId);else await service.read(boardId);
+        const rows=await journal.findForBoard<SavedRecordConversation>('record-conversation:',boardId,value=>value.boardId===boardId&&value.clearedAt===undefined);
+        return rows.map(row=>publicView(row.value));
+    };
     scan=async()=>{
         for(const row of await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>!!value.binding&&value.clearedAt===undefined)) {
             if(!this.active())return;
