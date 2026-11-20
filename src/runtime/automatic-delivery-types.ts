@@ -19,7 +19,7 @@ export interface AutomaticDeliveryOptions {policy:AutomaticDeliveryPolicy;scopeI
     settle?(board:string,item:string):Promise<void>;
     plan?(board:KanbanBoard,item:KanbanItem):Promise<{steps:string[];manualAfter?:string;manualActions?:string[];ordering?:'configured'}>;
     target?(board:KanbanBoard,item:KanbanItem):string|undefined;automatic?(board:KanbanBoard,item:KanbanItem):Promise<boolean>;cleanup?(board:string,item:string,id:string):Promise<boolean>;
-    reanalysis?(board:string,item:string,previousOperationId?:string):Promise<{revision:string}|undefined>;
+    reanalysis?(board:string,item:string,previousOperationId?:string,observeApproval?:boolean):Promise<{revision:string}|undefined>;
     retryPrecondition?(board:string,item:string,action:string,code:string):Promise<boolean>;
     view(board:string,item:string):Promise<KanbanItemOperations>;run(board:string,request:KanbanItemOperationRequest):Promise<KanbanItemOperations>;
     report?(state:AutomaticDeliveryState):Promise<void>}
