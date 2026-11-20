@@ -19,6 +19,7 @@ it('enforces a decision-reserved manual boundary independently of automatic sche
 });
 it('requires the exact durable build follow-up request and rejects a modified deployment',async()=>{
  const value=context(),input={...request(),action:'deploy'};
+ value.deliveryPlan!.manualActions=['deploy'];
  value.jobs=[{id:'build',action:'build',phase:'settled',state:'succeeded',followUp:{action:'deploy',state:'queued',request:input}} as ReviewJob];
  await expect(requireOperationAuthority({log(){}} as ReviewOperationsOptions,value,input,{followUp:'build'})).resolves.toBeUndefined();
  await expect(requireOperationAuthority({log(){}} as ReviewOperationsOptions,value,{...input,operationId:'other',confirmed:true},{followUp:'build'})).rejects.toMatchObject({code:'OPERATION_CONFIRMATION_REQUIRED'});
@@ -33,10 +34,10 @@ it('honors a reserved manual boundary even for a previously queued follow-up',as
  await expect(requireOperationAuthority({log(){}} as ReviewOperationsOptions,value,input,{followUp:'build'})).rejects.toMatchObject({code:'OPERATION_CONFIRMATION_REQUIRED'});
 });
 
-it('requires explicit proof of user confirmation for both formal gates regardless of decision automation',async()=>{
+it('requires explicit proof of user confirmation at formal delivery gates regardless of decision automation',async()=>{
  const value=context(),options={automatic:async()=>true,log(){}};
- value.deliveryPlan!.manualActions=['merge','accept'];
- for(const action of ['merge','accept']){
+ value.deliveryPlan!.manualActions=['merge','deploy','accept'];
+ for(const action of ['merge','deploy','accept']){
   const input={...request(),action,confirmed:true};
   await expect(requireOperationAuthority(options,value,input,'automatic')).rejects.toMatchObject({code:'OPERATION_CONFIRMATION_REQUIRED'});
   await expect(requireOperationAuthority(options,value,{...input,confirmed:false},'manual')).rejects.toMatchObject({code:'OPERATION_CONFIRMATION_REQUIRED'});

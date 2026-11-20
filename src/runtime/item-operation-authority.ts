@@ -30,7 +30,7 @@ export async function requireOperationAuthority(options:OperationAuthorityPorts,
 async function admitOperation(options:OperationAuthorityPorts,context:OperationAuthorityContext,request:KanbanItemOperationRequest,origin:OperationOrigin):Promise<void> {
     const confirmation=context.deliveryPlan?.manualActions?.includes(request.action)||options.confirmationActions.includes(request.action)||request.action===options.acceptanceAction&&context.deliveryPlan?.acceptanceConfirmation!==null;
     if(origin==='manual'){if(confirmation)requireValue(request.confirmed===true,'OPERATION_CONFIRMATION_REQUIRED');return;}
-    const plan=context.deliveryPlan;requireValue(!plan?.manualActions?.includes(request.action),'OPERATION_CONFIRMATION_REQUIRED');
+    const plan=context.deliveryPlan;
     const steps=selectDeliverySteps(plan?.steps??options.canonicalSteps,options.canonicalSteps,plan?.ordering);
     requireValue(!plan?.manualAfter||steps.includes(request.action)&&steps.includes(plan.manualAfter)&&steps.indexOf(request.action)<=steps.indexOf(plan.manualAfter),'OPERATION_CONFIRMATION_REQUIRED');
     if(typeof origin==='object'){
@@ -39,6 +39,7 @@ async function admitOperation(options:OperationAuthorityPorts,context:OperationA
             &&sha256HexSync(JSON.stringify(build.followUp.request))===sha256HexSync(JSON.stringify(request)),'OPERATION_CONFIRMATION_REQUIRED');
         return;
     }
+    requireValue(!plan?.manualActions?.includes(request.action),'OPERATION_CONFIRMATION_REQUIRED');
     const route=await options.scopes?.describe(context.board.id,context.item.id);
     const owner=request.action===options.acceptanceAction&&route?.owner?await options.scopes?.handoff?.(context.board,context.item):undefined;
     const handoff=!!owner&&owner.boardId===route?.owner?.boardId&&owner.itemId===route.owner.itemId;
