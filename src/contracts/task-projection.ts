@@ -1,5 +1,5 @@
 import {taskCleanupAllowed} from './task-cleanup';
-import {FORMAL_VERIFICATION_REQUIRED} from './verification';
+import {FORMAL_VERIFICATION_REQUIRED,SOURCE_HANDOFF_PENDING} from './verification';
 import type {KanbanDispatch,KanbanItem,KanbanItemSummary,KanbanWorkflowState,KanbanTaskProjection,KanbanTaskPhase} from './index';
 
 type Item=Pick<KanbanItem,'acceptanceResult'|'repairPending'|'executionEpoch'|'restartPending'|'deletedAt'|'id'|'status'|'createdAt'|'launch'|'analysis'|'control'|'issues'|'blocked'|'externalRefs'|'planning'>&Pick<KanbanItemSummary,'executionCheckWaivers'>;
@@ -32,6 +32,10 @@ function terminalFact(item:Item):Fact|undefined {
 function issueFact(item:Item,dispatch?:KanbanDispatch):Fact|undefined {
     const pending=item.issues?.filter(i=>(!item.executionEpoch||!!dispatch)&&!i.resolvedBy&&(!dispatch||i.attemptId===dispatch.id))??[];
     const issue=pending.find(row=>row.type==='error'&&!row.deferredChecks)??pending.find(row=>!row.deferredChecks)??pending[0];
+    if(issue?.deferredChecks&&issue.handler==='parent'&&item.planning?.parentId){
+        if(dispatch?.taskSlot?.waiting===false)return {phase:'running'};
+        return {phase:'waiting-input',reason:SOURCE_HANDOFF_PENDING};
+    }
     if(issue?.deferredChecks)return {phase:'waiting-input',reason:FORMAL_VERIFICATION_REQUIRED,reasonDetail:issue.summary,actions:['resolve']};
     if(issue)return {phase:issue.type==='clarification'?'waiting-input':'error',reason:issue.id,...(issue.summary?{reasonDetail:issue.summary}:{}),actions:['resolve']};
 }
@@ -76,12 +80,13 @@ function groupFact(item:Item,workflow:KanbanWorkflowState|undefined,now:number,a
     const phases=tasks.map(task=>task.phase);
     if(phases.includes('error'))return {phase:'error',reason:'GROUP_CHILD_ERROR',reasonDetail:tasks.find(task=>task.phase==='error')?.reasonDetail};
     if(phases.includes('unknown'))return {phase:'unknown',reason:'GROUP_CHILD_UNCONFIRMED'};
-    const input=tasks.find(task=>task.phase==='waiting-input');
+    const input=tasks.find(task=>task.phase==='waiting-input'&&task.reason!==SOURCE_HANDOFF_PENDING);
     if(input)return {phase:'waiting-input',reason:input.reason===FORMAL_VERIFICATION_REQUIRED?input.reason:'GROUP_INPUT_REQUIRED',reasonDetail:input.reasonDetail};
     if(phases.includes('review'))return {phase:'review',reason:'GROUP_CHILD_REVIEW'};
     if(phases.some(phase=>['running','preparing','analyzing','queued','resuming'].includes(phase)))return {phase:'running',reason:'GROUP_CHILD_RUNNING'};
     if(phases.some(phase=>phase==='paused')&&phases.every(phase=>phase==='paused'||phase==='completed'))return {phase:'paused',reason:'GROUP_CHILD_PAUSED'};
     if(phases.some(phase=>phase==='cancelled'))return {phase:'error',reason:'GROUP_CHILD_CANCELLED'};
+    if(tasks.some(task=>task.reason===SOURCE_HANDOFF_PENDING))return {phase:'waiting-dependency',reason:SOURCE_HANDOFF_PENDING};
     return {phase:'waiting-dependency',reason:phases.every(phase=>phase==='completed')?'GROUP_SETTLEMENT_PENDING':'CHILDREN_UNFINISHED'};
 }
 

@@ -68,4 +68,4 @@ export type {KanbanRecordDraftRemovalRequest,KanbanRecordDraftRemovalResult} fro
 
 export type {KanbanRecordDelivery} from './verification';
 
-export {FORMAL_VERIFICATION_REQUIRED,validVerificationChecks} from './verification';
+export {FORMAL_VERIFICATION_REQUIRED,SOURCE_HANDOFF_PENDING,validVerificationChecks} from './verification';
