@@ -50,3 +50,21 @@ it('backfills bounded issue diagnostics without resolving or replacing the origi
  expect((await f.human.item('b','task')).task.reasonDetail).toBeUndefined();
  for(const summary of ['', 'x'.repeat(2001),42])await expect(f.run({type:'report-issue',itemId:'task',issue:{...issue,summary:summary as string}})).rejects.toMatchObject({code:'INVALID_ISSUE_SUMMARY'});
 });
+
+it('binds verification deferral to the exact pending issue and retains the original gate',async()=>{
+ const f=await fixture(),deferredChecks=['Live environment test'],summary='Target unavailable before integration';
+ const issue={id:'offline',attemptId:'dispatch',type:'error' as const,handler:'parent' as const,summary};
+ await f.run({type:'report-issue',itemId:'task',issue});
+ const command=await f.command() as Extract<KanbanCommand,{type:'waive-execution-checks'}>;
+ command.waiver={...command.waiver,reason:summary,deferredIssueId:'offline'};
+ await expect(f.run(command)).rejects.toMatchObject({code:'DEFERRED_VERIFICATION_CHANGED'});
+ await f.run({type:'report-issue',itemId:'task',issue:{...issue,deferredChecks}});
+ await expect(f.run({type:'report-issue',itemId:'task',issue:{...issue,deferredChecks:['Different checks']}})).rejects.toMatchObject({code:'ISSUE_VERIFICATION_CHANGED'});
+ command.expectedItemRevision=(await f.human.item('b','task')).item.revision;
+ await expect(f.run({...command,waiver:{...command.waiver,checks:['Different checks']}})).rejects.toMatchObject({code:'DEFERRED_VERIFICATION_CHANGED'});
+ await f.run(command);
+ const {item,task}=await f.human.item('b','task');
+ expect(task?.phase).toBe('waiting-input');
+ expect(item.issues?.[0].resolvedBy).toBeUndefined();
+ expect(item.executionCheckWaivers).toMatchObject([{checks:deferredChecks,deferredIssueId:'offline'}]);
+});

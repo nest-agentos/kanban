@@ -20,3 +20,9 @@ export function kanbanVerificationMode(value: KanbanVerificationOptions & Pick<K
 }
 
 export interface KanbanRecordDelivery {boardId:string;recordId:string;revision:number;mode:KanbanVerificationMode;editable:boolean;code?:string}
+
+export const FORMAL_VERIFICATION_REQUIRED='FORMAL_VERIFICATION_REQUIRED';
+export function validVerificationChecks(value:unknown):value is string[] {
+    return Array.isArray(value)&&value.length>0&&value.length<=16&&new Set(value).size===value.length&&
+        value.every(check=>typeof check==='string'&&check.trim().length>0&&check.length<=1000);
+}

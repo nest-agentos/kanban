@@ -1,7 +1,8 @@
 import {FSError, type IFileSystem} from '@nestos/vfs-core';
 import {sha256HexSync} from './utils';
+import {validVerificationChecks} from './contracts/verification';
 export interface WorkMessageScope {runId:string;itemId:string;attemptId:string}
-export interface WorkMessage extends WorkMessageScope {schema:'work-message/1'|'work-message/2';id:string;type:'progress'|'clarification'|'error'|'result'|'resolved';content:string;replyTo?:string;handler?:'self'|'parent'}
+export interface WorkMessage extends WorkMessageScope {schema:'work-message/1'|'work-message/2';id:string;type:'progress'|'clarification'|'error'|'result'|'resolved';content:string;replyTo?:string;handler?:'self'|'parent';deferredChecks?:string[]}
 interface Journal {get<T>(key:string):Promise<T|undefined>;update<T>(key:string,change:(old:T|undefined)=>T):Promise<T>}
 interface Receipt {digest:string;message:WorkMessage;delivered:boolean}
 /** Directory events are wakeups; immutable files plus durable receipts are authoritative. */
@@ -53,7 +54,7 @@ export function parseWorkMessage(text:string,scope:WorkMessageScope,decode:(text
         if(Object.hasOwn(value,'content'))throw protocolError('WORK_MESSAGE_FIELDS_INVALID','Workspace message must not contain both body and content');
         value={...value,content:(value as WorkMessage&{body:string}).body};
     }
-    if(Object.keys(value).some(key=>!['schema','runId','itemId','attemptId','id','type','content','body','replyTo','handler'].includes(key)))
+    if(Object.keys(value).some(key=>!['schema','runId','itemId','attemptId','id','type','content','body','replyTo','handler','deferredChecks'].includes(key)))
         throw protocolError('WORK_MESSAGE_FIELDS_INVALID','Workspace message contains undeclared fields');
     validateEnvelope(value,scope);return value;
 }
@@ -62,6 +63,8 @@ function validateEnvelope(value:WorkMessage,scope:WorkMessageScope):void {
     if(!['work-message/1','work-message/2'].includes(value.schema))throw protocolError('WORK_MESSAGE_SCHEMA_INVALID','Workspace message schema is unsupported');
     if(!['progress','clarification','error','result',...(value.schema==='work-message/2'?['resolved']:[])].includes(value.type))
         throw protocolError('WORK_MESSAGE_TYPE_INVALID','Workspace message schema does not permit this type');
+    if(value.deferredChecks!==undefined&&(value.schema!=='work-message/2'||value.type!=='error'||value.handler!=='parent'||!validVerificationChecks(value.deferredChecks)))
+        throw protocolError('WORK_MESSAGE_VERIFICATION_INVALID','Workspace verification deferral is invalid');
     if(!validId(value.id))throw protocolError('WORK_MESSAGE_ID_INVALID','Workspace message identity is invalid');
     if(['runId','itemId','attemptId'].some(key=>value[key as keyof WorkMessageScope]!==scope[key as keyof WorkMessageScope]))
         throw protocolError('WORK_MESSAGE_SCOPE_MISMATCH','Workspace message execution scope is invalid');

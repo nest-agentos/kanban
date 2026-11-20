@@ -1,6 +1,7 @@
 import type {KanbanItemSummary,KanbanRecordSummary,KanbanRecordProgress,KanbanTaskProjection} from './contracts';
 import {recordTaskProgress} from './record-task-progress';
 import {recordParticipation} from './record-participation';
+import {FORMAL_VERIFICATION_REQUIRED} from './contracts/verification';
 
 type Fact={item:KanbanItemSummary;task:KanbanTaskProjection};
 const priorities=['unknown','error','waiting-input','review','cancelling','pausing','paused','resuming','analyzing','running','preparing','queued','waiting-dependency','waiting-start','cancelled','completed'];
@@ -22,7 +23,7 @@ export function recordProgress(record:KanbanRecordSummary,facts:Fact[]):KanbanRe
     const fact=activeFacts(facts,active,new Set(groupIds)).sort((a,b)=>priorities.indexOf(a.task.phase)-priorities.indexOf(b.task.phase)||Number(a.item.planning.execution==='children')-Number(b.item.planning.execution==='children'))[0];
     const {item,task}=fact;
     const state=task.phase==='unknown'&&['FORBIDDEN','EACCES','PERMISSION_DENIED','UNAUTHORIZED'].includes(task.reason??'')?'needs-action':phaseState(task.phase);
-    const reason=task.phase==='review'?'acceptance-required':task.phase==='waiting-input'?'input-required':task.reason;
+    const reason=task.phase==='review'?'acceptance-required':task.phase==='waiting-input'&&task.reason!==FORMAL_VERIFICATION_REQUIRED?'input-required':task.reason;
     return {...base,groupIds,state,phase:task.phase,itemId:item.id,...(task.sessionId?{sessionId:task.sessionId}:{}),
         ...(reason&&/^[A-Za-z0-9_:-]{1,160}$/.test(reason)?{reason}:{})};
 }

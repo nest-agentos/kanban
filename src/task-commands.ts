@@ -1,3 +1,4 @@
+import {validVerificationChecks} from './contracts/verification';
 import {waiveExecutionChecks} from './execution-check-waiver';
 import {boardAllowsStart} from './contracts/board-control';
 import {sha256HexSync} from './utils';
@@ -91,11 +92,19 @@ function issues(state: KanbanState, item: KanbanItem, command: KanbanTaskCommand
         const issue = command.issue; identity(issue.id); identity(issue.attemptId);
         requireValue(issue.summary===undefined||typeof issue.summary==='string'&&issue.summary.trim().length>0&&issue.summary.length<=2000,'INVALID_ISSUE_SUMMARY');
         requireValue(issue.handler===undefined||['self','parent'].includes(issue.handler),'INVALID_ISSUE_HANDLER');
+        requireValue(issue.deferredChecks===undefined||issue.type==='error'&&issue.handler==='parent'&&!!issue.summary&&validVerificationChecks(issue.deferredChecks),'INVALID_ISSUE_VERIFICATION');
         requireValue(!issue.resolvedBy && ['clarification', 'error'].includes(issue.type), 'INVALID_ISSUE');
         requireValue(state.workflow?.dispatches[issue.attemptId]?.itemId === item.id && item.owner?.token === state.workflow.dispatches[issue.attemptId].fence, 'STALE_EXECUTION_RESULT');
         item.issues ??= []; const old = item.issues.find(i => i.id === issue.id && i.attemptId === issue.attemptId);
         if (!old) {requireValue(item.issues.length < 200, 'ISSUE_LIMIT'); item.issues.push(structuredClone(issue));}
-        else if(issue.summary&&!old.resolvedBy&&old.summary!==issue.summary)old.summary=issue.summary;
+        else if(!old.resolvedBy) {
+            if(issue.summary&&old.summary!==issue.summary)old.summary=issue.summary;
+            if(issue.deferredChecks) {
+                requireValue(old.type==='error'&&(!old.deferredChecks||JSON.stringify(old.deferredChecks)===JSON.stringify(issue.deferredChecks)),'ISSUE_VERIFICATION_CHANGED');
+                old.deferredChecks??=structuredClone(issue.deferredChecks);
+                old.handler='parent';
+            }
+        }
     } else if (command.type === 'resolve-issue') {
         const issue = item.issues?.find(i => i.id === command.issueId && i.attemptId === command.attemptId); requireValue(issue, 'ISSUE_NOT_FOUND');
         identity(command.resolvedBy);issue.resolvedBy??=command.resolvedBy;

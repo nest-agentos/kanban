@@ -11,7 +11,7 @@ export interface KanbanTaskControl {
     id: string; dispatchId?: string; action: 'pause' | 'resume' | 'cancel';
     state: 'requested' | 'accepted' | 'paused' | 'resumed' | 'cancelled' | 'failed' | 'unknown'; code?: string;
 }
-export interface KanbanTaskIssue {id: string; attemptId: string; type: 'clarification' | 'error'; summary?:string; handler?:'self'|'parent'; resolvedBy?: string}
+export interface KanbanTaskIssue {id: string; attemptId: string; type: 'clarification' | 'error'; summary?:string; handler?:'self'|'parent'; deferredChecks?:string[]; resolvedBy?: string}
 export type KanbanTaskPhase = 'waiting-start' | 'analyzing' | 'queued' | 'waiting-dependency' | 'preparing' | 'running'
     | 'cancelling' | 'pausing' | 'paused' | 'resuming' | 'waiting-input' | 'error' | 'review' | 'completed' | 'cancelled' | 'unknown';
 export interface KanbanTaskProjection {
@@ -20,9 +20,9 @@ export interface KanbanTaskProjection {
     phase: KanbanTaskPhase; reason?: string; reasonDetail?:string; startAt?: number; sessionId?: string; dispatchId?: string;
     actions: Array<'delete' | 'run' | 'edit' | 'cancel' | 'pause' | 'resume' | 'fix' | 'open-session' | 'resolve' | 'review'>;
 }
-export interface KanbanExecutionCheckWaiver {id:string;dispatchId:string;checks:string[];reason:string;acceptance:string;actor:import('./contracts').KanbanActor;at:number}
+export interface KanbanExecutionCheckWaiver {id:string;dispatchId:string;checks:string[];reason:string;deferredIssueId?:string;acceptance:string;actor:import('./contracts').KanbanActor;at:number}
 export type KanbanTaskCommand =
-    | {type:'waive-execution-checks';itemId:string;dispatchId:string;expectedItemRevision:number;waiver:Pick<KanbanExecutionCheckWaiver,'id'|'checks'|'reason'>}
+    | {type:'waive-execution-checks';itemId:string;dispatchId:string;expectedItemRevision:number;waiver:Pick<KanbanExecutionCheckWaiver,'id'|'checks'|'reason'|'deferredIssueId'>}
     | {type:'mark-planning'|'finish-planning';itemId:string}
     | {type: 'reopen-item'; itemId: string; reopenId: string}
     | {type: 'begin-edit'; itemId: string; editId: string; leaseMs: number}

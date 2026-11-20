@@ -67,3 +67,5 @@ export {conversationDraftRemovalBlocker} from './record-conversation';
 export type {KanbanRecordDraftRemovalRequest,KanbanRecordDraftRemovalResult} from './record-conversation';
 
 export type {KanbanRecordDelivery} from './verification';
+
+export {FORMAL_VERIFICATION_REQUIRED,validVerificationChecks} from './verification';

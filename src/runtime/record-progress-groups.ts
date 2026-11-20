@@ -1,6 +1,7 @@
 import {forEachRecordScope} from './record-read-scopes';
 import type {KanbanClient,KanbanRecordExecution,KanbanRecordSummary,KanbanItemSummary} from '../contracts';
 import {recordProgress} from '../record-progress';
+import {FORMAL_VERIFICATION_REQUIRED} from '../contracts/verification';
 
 export type RecordRun=KanbanRecordExecution&{record?:{executionEpoch?:string}};
 export function currentRecordRun(record:KanbanRecordSummary,runs:RecordRun[]):RecordRun|undefined {
@@ -29,7 +30,7 @@ export async function currentGroupProgress(records:KanbanRecordSummary[],runs:Ma
     return new Map(selected.map(record=>{
         const run=runs.get(record.id)!,ids=groupIds(run),items=(facts.get(run.boardId)??[]).filter(item=>ids.includes(item.id)&&item.deletedAt===undefined);
         const progress=recordProgress({...record,itemIds:ids},items.flatMap(item=>item.task?[{item,task:item.task}]:[]));
-        const attention=progress.state==='failed'||progress.state==='checking'?'error' as const:progress.reason==='input-required'?'waiting-input' as const:undefined;
+        const attention=progress.state==='failed'||progress.state==='checking'?'error' as const:['input-required',FORMAL_VERIFICATION_REQUIRED].includes(progress.reason??'')?'waiting-input' as const:undefined;
         return [record.id,{...record,progress,attention,attentionTasks:[],attentionItemId:attention?progress.itemId:undefined,attentionCode:attention?progress.reason:undefined}];
     }));
 }
