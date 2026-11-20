@@ -6,7 +6,7 @@ import {KanbanError} from './ports';
 /** Filter before pagination; Session activity changes invalidate the filtered keyset. */
 export async function querySessionItems(core: KanbanService, boardId: string, input: KanbanSessionActivityQuery,
     project: (rows: KanbanSessionItemSummary[])=>Promise<KanbanSessionItemSummary[]>): Promise<KanbanSessionItemPage> {
-    const {execution='all',...query}=input;
+    const {execution='all',includeDecisionAttention:_attention,...query}=input;
     if(!['all','running','recent','active'].includes(execution)) throw new KanbanError('INVALID_EXECUTION_FILTER');
     if(query.groupBy!==undefined&&query.groupBy!=='management'||query.groupBy&&query.parentId)throw new KanbanError('INVALID_GROUPING');
     return execution==='all'?projectPage(await core.query(boardId,query),project):filteredSessionItems(core,boardId,query,execution,project);

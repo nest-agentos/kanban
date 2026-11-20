@@ -79,3 +79,20 @@ it('sorts visible decision numbers before pagination and keeps unnumbered drafts
     await expect(decisionSnapshot(f.source,'board',{sort:'title-desc',locale:'en',cursor:first.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
     expect(f.recordResources).not.toHaveBeenCalled();expect(f.execute).not.toHaveBeenCalled();
 });
+
+it('returns only the exact attention count and keeps incomplete reads explicit',async()=>{
+ const f=fixture(),page=await decisionSnapshot(f.source,'board');
+ const snapshot=await decisionSnapshot(f.source,'board',{sections:['attention']});
+ expect(snapshot).toMatchObject({attention:{count:page.page!.attentionTotal,revision:3}});
+ expect(snapshot.page).toBeUndefined();
+ expect(f.catalog).not.toHaveBeenCalled();expect(f.recordResources).not.toHaveBeenCalled();
+ f.recordConversations.mockRejectedValueOnce(Object.assign(Error('PRIVATE'),{code:'EACCES'}));
+ expect((await decisionSnapshot(f.source,'board',{sections:['attention']})).attention).toEqual({revision:3,code:'EACCES'});
+});
+it('loads conversation details for the projected records and matching drafts only on filtered pages',async()=>{
+ const resource={system:'project',id:'p'},f=fixture();
+ await decisionSnapshot(f.source,'board',{resource});
+ expect(f.recordConversations).toHaveBeenCalledExactlyOnceWith('board',{resource,recordIds:['decision'],includeDrafts:true});
+ await decisionSnapshot(f.source,'board',{archived:true});
+ expect(f.recordConversations).toHaveBeenLastCalledWith('board',{recordIds:['decision'],includeDrafts:false});
+});

@@ -1,4 +1,4 @@
-import type {KanbanClient,KanbanDecisionQuery,KanbanDecisionSnapshot,KanbanDecisionRow,KanbanRecordConversation,KanbanRecordResource} from '../contracts';
+import type {KanbanClient,KanbanDecisionQuery,KanbanDecisionSnapshot,KanbanDecisionAttention,KanbanDecisionRow,KanbanRecordConversation,KanbanRecordResource} from '../contracts';
 import {DEFAULT_DECISION_SORT,compareDecisionRows,decisionRowPriority,decisionRowState,decisionSorts} from '../contracts';
 import {sha256HexSync,randomUUID} from '../utils';
 import {KanbanError} from '../ports';
@@ -21,36 +21,46 @@ export async function decisionSnapshot(service:KanbanClient,board:string,query:K
         for(const [stage,code] of [['conversations',conversationCode],['resources',resourceCode]])if(code)log({operationId,boardId:board,stage:'decision.snapshot.'+stage,result:'failure',code,durationMs:Date.now()-started});
         if(query.sort?.startsWith('project-')&&resources.status==='rejected')throw resources.reason;
         const rows=conversations.status==='fulfilled'?conversations.value:[],catalog=resources.status==='fulfilled'?resources.value:undefined;
-        const page=records.value?composePage(records.value,rows,board,query,catalog,conversationCode):undefined;
-        log({operationId,boardId:board,stage:'decision.snapshot',result:'success',count:page?.decisionRows.length??0,durationMs:Date.now()-started});
-        return {page:page&&{...page,dismissAvailable:!!service.controlRecord,dismissConversationAvailable:!!service.controlRecordConversation},boards:boards.value,resources:sections.has('projects')?catalog:undefined,resourceCode,observedAt:Date.now()};
+        const joined=records.value?joinRows(records.value.items,rows,query):[];
+        const page=records.value&&sections.has('page')?composePage(records.value,joined,rows,board,query,catalog,conversationCode):undefined;
+        const attention:KanbanDecisionAttention|undefined=sections.has('attention')?{revision:records.value?.revision,...(conversationCode?{code:conversationCode}:{count:page?.attentionTotal??attentionRows(joined).length})}:undefined;
+        log({operationId,boardId:board,stage:'decision.snapshot',result:'success',count:page?.decisionRows.length??attention?.count??0,durationMs:Date.now()-started});
+        return {attention,page:page&&{...page,dismissAvailable:!!service.controlRecord,dismissConversationAvailable:!!service.controlRecordConversation},boards:boards.value,resources:sections.has('projects')?catalog:undefined,resourceCode,observedAt:Date.now()};
     }catch(error){log({operationId,boardId:board,stage:'decision.snapshot',result:'failure',code:safeCode(error,'DECISION_SNAPSHOT_FAILED'),durationMs:Date.now()-started});throw error;}
 }
 function validateQuery(query:KanbanDecisionQuery):void {
     if(!query||typeof query!=='object'||Array.isArray(query))throw new KanbanError('INVALID_DECISION_QUERY');
     if(query.sort!==undefined&&!decisionSorts.includes(query.sort)||query.cursor!==undefined&&(typeof query.cursor!=='string'||query.cursor.length>1024))throw new KanbanError('INVALID_DECISION_QUERY');
-    if(query.sections!==undefined&&(!Array.isArray(query.sections)||query.sections.some(section=>!['page','catalog','projects'].includes(section))))throw new KanbanError('INVALID_DECISION_SECTIONS');
+    if(query.sections!==undefined&&(!Array.isArray(query.sections)||query.sections.some(section=>!['page','catalog','projects','attention'].includes(section))))throw new KanbanError('INVALID_DECISION_SECTIONS');
     if([query.archived,query.attentionOnly].some(value=>value!==undefined&&typeof value!=='boolean'))throw new KanbanError('INVALID_DECISION_QUERY');
     if(query.resource&&(!query.resource.system||!query.resource.id||typeof query.resource.system!=='string'||typeof query.resource.id!=='string'))throw new KanbanError('INVALID_DECISION_QUERY');
     try{if(query.locale!==undefined)new Intl.Collator(query.locale,{numeric:true,sensitivity:'base'});}catch{throw new KanbanError('INVALID_DECISION_LOCALE');}
 }
 function readSources(service:KanbanClient,board:string,query:KanbanDecisionQuery,sections:Set<string>) {
-    const pageNeeded=sections.has('page');
+    const pageNeeded=sections.has('page'),recordsNeeded=pageNeeded||sections.has('attention');
     const resourcesNeeded=sections.has('projects')||pageNeeded&&query.sort?.startsWith('project-');
+    const records=recordsNeeded?service.records(board,{kind:'decision',archivedOnly:query.archived,limit:200,...(query.resource?{resource:query.resource}:{})}):Promise.resolve(undefined);
+    const conversations=recordsNeeded?readConversations(service,board,query,records):Promise.resolve([]);
     return Promise.allSettled([
-        pageNeeded?service.records(board,{kind:'decision',archivedOnly:query.archived,limit:200,...(query.resource?{resource:query.resource}:{})}):Promise.resolve(undefined),
-        pageNeeded?service.recordConversations?.(board)??Promise.resolve([]):Promise.resolve([]),
+        records,conversations,
         sections.has('catalog')?service.catalog():Promise.resolve(undefined),
         resourcesNeeded?service.recordResources?.()??Promise.resolve([]):Promise.resolve(undefined),
     ] as const);
 }
-function composePage(records:Awaited<ReturnType<KanbanClient['records']>>,conversations:KanbanRecordConversation[],boardId:string,query:KanbanDecisionQuery,resources?:KanbanRecordResource[],conversationCode?:string) {
-    const rows=joinRows(records.items,conversations,query);
+async function readConversations(service:KanbanClient,board:string,query:KanbanDecisionQuery,records:Promise<Awaited<ReturnType<KanbanClient['records']>>|undefined>) {
+    if(!service.recordConversations)return [];
+    if(!query.archived&&!query.resource)return service.recordConversations(board);
+    const page=await records;
+    if(!page||page.nextCursor)return [];
+    return service.recordConversations(board,{recordIds:page.items.map(row=>row.id),includeDrafts:!query.archived,resource:query.resource});
+}
+function attentionRows(rows:KanbanDecisionRow[]):KanbanDecisionRow[] {return rows.filter(row=>decisionRowPriority(row)===0);}
+function composePage(records:Awaited<ReturnType<KanbanClient['records']>>,rows:KanbanDecisionRow[],conversations:KanbanRecordConversation[],boardId:string,query:KanbanDecisionQuery,resources?:KanbanRecordResource[],conversationCode?:string) {
     const sort=query.sort??DEFAULT_DECISION_SORT;
     let collator: Intl.Collator|undefined;
     try{collator=query.locale?new Intl.Collator(query.locale,{numeric:true,sensitivity:'base'}):undefined;}catch{throw new KanbanError('INVALID_DECISION_LOCALE');}
     rows.sort((a,b)=>compareDecisionRows(a,b,sort,row=>projectLabel(row,resources),collator));
-    const attentionTotal=rows.filter(row=>decisionRowPriority(row)===0).length,visible=query.attentionOnly?rows.filter(row=>decisionRowPriority(row)===0):rows;
+    const attention=attentionRows(rows),attentionTotal=attention.length,visible=query.attentionOnly?attention:rows;
     const scope={boardId,locale:query.locale??null,resource:query.resource??null,sort,attentionOnly:!!query.attentionOnly,archived:!!query.archived,revision:records.revision,
         rows:rows.map(row=>[row.kind,row.value.id,decisionRowState(row).state,row.value.createdAt,decisionRowState(row).lastActivityAt,row.kind==='record'?row.value.archivedAt:null]),projects:sort.startsWith('project-')?rows.map(row=>projectLabel(row,resources)):undefined};
     const fingerprint=sha256HexSync(JSON.stringify(scope)),offset=cursorOffset(query.cursor,fingerprint);

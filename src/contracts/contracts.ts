@@ -124,6 +124,8 @@ export interface KanbanService {
     read(boardId: string): Promise<KanbanBoard>;
     list(): Promise<KanbanBoard[]>;
     catalog(): Promise<KanbanBoardSummary[]>;
+    /** Host composition shares the authorized current board snapshot with its directory row. */
+    readBoardPage?(boardId:string,query?:KanbanItemQuery):Promise<{boards:KanbanBoardSummary[];page:KanbanItemPage}>;
     execute(boardId: string, request: KanbanRequest): Promise<KanbanBoard>;
     events(boardId: string, afterSequence?: number | 'latest', limit?: number): Promise<KanbanEvent[]>;
     related(sessionId: string): Promise<KanbanBoard[]>;

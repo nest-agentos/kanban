@@ -1,7 +1,8 @@
-import {afterEach, expect, it} from 'vitest';
+import {afterEach, expect, it, vi} from 'vitest';
 import {createVFS, MemoryBackend} from '@nestos/vfs-core';
 import {SeqKanbanStore, createKanbanModule, type KanbanState} from '../src';
 import {ConditionalKanbanStore} from '../src/storage';
+import {KanbanError,type KanbanModuleOptions} from '../src/ports';
 
 const cleanup: Array<() => Promise<void>> = [];
 afterEach(async () => {for (const dispose of cleanup.splice(0)) await dispose();});
@@ -165,4 +166,20 @@ it('normalizes conflicting legacy management identity consistently without write
  expect((await store.view('b'))!.items[0].taskType).toBe('coordination');
  expect((await store.entity('b','item','one'))!.value).toMatchObject({taskType:'coordination'});
  expect(await fs.meta.seq!.getEntry(path,'board/b')).toBe(before);
+});
+
+it('shares one authorized current board summary between its catalog and card page',async()=>{
+ const {store}=await fixture(),authorize=vi.fn<KanbanModuleOptions['authorize']>(async({board})=>{
+   if(board.id==='hidden')throw new KanbanError('FORBIDDEN');
+ });
+ const service=createKanbanModule({store,authorize,actor:{kind:'human',id:'owner'},log:vi.fn()});
+ for(const id of ['work','hidden']){
+  await store.update(id,'seed','seed',()=>({...initial(),board:{...initial().board,id,policy:{}} as KanbanState['board']}));
+ }
+ const view=vi.spyOn(store,'view');
+ const snapshot=await service.readBoardPage!('work',{view:'all'});
+ expect(snapshot.boards.map(board=>board.id)).toEqual(['work']);
+ expect(snapshot.page.revision).toBe(snapshot.boards[0].revision);
+ expect(view.mock.calls.filter(([id])=>id==='work')).toHaveLength(1);
+ expect(authorize.mock.calls.filter(([request])=>request.board.id==='work')).toHaveLength(1);
 });

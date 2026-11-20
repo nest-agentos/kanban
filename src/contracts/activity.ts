@@ -16,9 +16,9 @@ export interface KanbanBoardPageSnapshot {
     resourceCode?:string;
 }
 
-export interface KanbanSessionActivityQuery extends KanbanItemQuery {execution?: 'all' | 'running' | 'recent' | 'active'}
+export interface KanbanSessionActivityQuery extends KanbanItemQuery {includeDecisionAttention?:boolean;execution?: 'all' | 'running' | 'recent' | 'active'}
 export interface KanbanSessionItemSummary extends KanbanItemSummary {execution?: KanbanExecutionSession}
-export interface KanbanSessionItemPage extends Omit<KanbanItemPage,'items'|'attentionItems'|'groups'> {groups?:Array<{parentId:string;total:number;items:KanbanSessionItemSummary[]}>;attentionItems?:KanbanSessionItemSummary[];items: KanbanSessionItemSummary[]}
+export interface KanbanSessionItemPage extends Omit<KanbanItemPage,'items'|'attentionItems'|'groups'> {decisionAttention?:import('./decision-page').KanbanDecisionAttention;groups?:Array<{parentId:string;total:number;items:KanbanSessionItemSummary[]}>;attentionItems?:KanbanSessionItemSummary[];items: KanbanSessionItemSummary[]}
 export type KanbanSessionPurpose = 'execution' | 'planning' | 'fix' | 'finalization' | 'discussion';
 /** A run belongs to a Session; continuing it does not create another Session. */
 export interface KanbanSessionExecution {
@@ -74,7 +74,7 @@ export interface KanbanClient extends KanbanService {
     removeRecordConversations?(boardId:string,request:import('./record-conversation').KanbanRecordDraftRemovalRequest):Promise<import('./record-conversation').KanbanRecordDraftRemovalResult>;
     controlRecordConversation?(boardId:string,request:import('./record-conversation').KanbanRecordConversationControl):Promise<void>;
     decisionSnapshot?(boardId:string,query?:import('./decision-page').KanbanDecisionQuery):Promise<import('./decision-page').KanbanDecisionSnapshot>;
-    recordConversations?(boardId:string):Promise<import('./record-conversation').KanbanRecordConversation[]>;
+    recordConversations?(boardId:string,query?:import('./decision-page').KanbanDecisionConversationQuery):Promise<import('./record-conversation').KanbanRecordConversation[]>;
     recordDelivery?(boardId:string,itemId:string):Promise<import('./verification').KanbanRecordDelivery|undefined>;
     recordResources?(): Promise<import('./record-execution').KanbanRecordResource[]>;
     runRecord?(boardId: string, request: import('./record-execution').KanbanRecordRunRequest): Promise<import('./record-execution').KanbanRecordExecution>;

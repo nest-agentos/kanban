@@ -7,7 +7,7 @@ import {suggestFromState, suggestionPage, validateSuggestionQuery} from './sugge
 import {queryRecords} from './project-records';
 import { randomUUID } from './utils';
 import type { KanbanBoard, KanbanRequest, KanbanService, KanbanItemQuery, KanbanBoardInput } from './contracts';
-import { KanbanError, type KanbanModuleOptions, type KanbanState } from './ports';
+import { KanbanError, type KanbanModuleOptions, type KanbanState, type KanbanReadView } from './ports';
 import { identity, requireValue } from './rules';
 import {createBoardState} from './board';
 import {normalizeActor, principal, principalKey, sameOwner} from './identity';
@@ -63,14 +63,24 @@ class KanbanModule implements KanbanService {
     assertBoardReadable = (boardId:string):Promise<void> => this.guard(this.id(),boardId,'board.readable',async()=>{await this.readView(boardId);});
     read = (boardId: string): Promise<KanbanBoard> => this.guard(this.id(), boardId, 'read',
         async () => structuredClone((await this.readState(boardId)).board));
-    catalog = () => this.guard(this.id(), undefined, 'catalog', async () => {
-        const boards: import('./contracts').KanbanBoardSummary[] = [];
-        for (const id of await this.options.store.ids()) {
-            try {const view = await this.readView(id); if (view.state.board.deletedAt !== undefined) continue; boards.push({...view.state.board,attention:attentionCounts(view.state,view.items,view.records), executionPhase: boardControlPhase({...view.state.board, items: view.items}), items: view.items.filter(item => item.deletedAt === undefined).map(item => ({id:item.id,title:item.title,number:item.number,taskType:kanbanTaskType(item)}))});}
-            catch (error) {if (!(error instanceof KanbanError) || error.code !== 'FORBIDDEN') throw error;}
-        }
-        return structuredClone(boards);
+    catalog = () => this.guard(this.id(),undefined,'catalog',async()=>structuredClone(await this.readCatalog()));
+    readBoardPage = (boardId:string,query?:KanbanItemQuery) => this.guard(this.id(),boardId,'board.page',async()=>{
+        const view=await this.readView(boardId);
+        const boards=await this.readCatalog(view);
+        return structuredClone({boards,page:this.queryView(view,query)});
     });
+    private async readCatalog(current?:KanbanReadView) {
+        const boards:import('./contracts').KanbanBoardSummary[]=[];
+        for(const id of await this.options.store.ids())try {
+            const view=current?.state.board.id===id?current:await this.readView(id);
+            if(view.state.board.deletedAt===undefined)boards.push(this.catalogRow(view));
+        }catch(error){if(!(error instanceof KanbanError)||error.code!=='FORBIDDEN')throw error;}
+        return boards;
+    }
+    private catalogRow({state,items,records}:KanbanReadView):import('./contracts').KanbanBoardSummary {
+        return {...state.board,attention:attentionCounts(state,items,records),executionPhase:boardControlPhase({...state.board,items}),
+            items:items.filter(item=>item.deletedAt===undefined).map(item=>({id:item.id,title:item.title,number:item.number,taskType:kanbanTaskType(item)}))};
+    }
     list = (): Promise<KanbanBoard[]> => this.guard(this.id(), undefined, 'list', async () => {
         const boards: KanbanBoard[] = [];
         for (const boardId of await this.options.store.ids()) {
@@ -110,7 +120,10 @@ class KanbanModule implements KanbanService {
         const {state} = await this.readView(boardId);
         return this.options.store.events(boardId, after==='latest'?Math.max(0,state.sequence-limit):after, limit, state.sequence);
     });
-    query = (boardId: string, query?: KanbanItemQuery) => this.guard(this.id(), boardId, 'query', async () => {const view = await this.readView(boardId); return structuredClone(queryItems(view.state, query, [...view.items, ...(view.state.archiveIndex ?? [])], this.now()));});
+    query = (boardId:string,query?:KanbanItemQuery) => this.guard(this.id(),boardId,'query',async()=>structuredClone(this.queryView(await this.readView(boardId),query)));
+    private queryView({state,items}:KanbanReadView,query?:KanbanItemQuery) {
+        return queryItems(state,query,[...items,...state.archiveIndex??[]],this.now());
+    }
     overview = (boardId: string) => this.guard(this.id(), boardId, 'overview', async () => {const view = await this.readView(boardId); return {...overview(view.state,this.now(),view.items),attention:attentionCounts(view.state,view.items,view.records)};});
     item = (boardId: string, itemId: string) => this.guard(this.id(), boardId, 'item', async () => {
         identity(itemId); const {view, value} = await this.readEntity(boardId, 'item', itemId), state = view.state, item = value as import('./contracts').KanbanItem | undefined;

@@ -1,6 +1,7 @@
 import {requestRecordControl} from './record-controls';
 import {recordReadSource} from './record-read-source';
 import {decisionSnapshot} from './decision-page';
+import {decisionAttentionActivity} from './decision-attention-activity';
 import {createOperationPluginRegistry} from './operation-plugins';
 import {recordArchival} from './record-archive';
 import {withRecordProgress} from './record-progress';
@@ -52,6 +53,7 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
     const automation=options.automation?createKanbanAutomation({...options.automation,...context,
         directory:directory+'/automation',log:options.log??(()=>{})}):undefined;
     const client:import('../contracts').KanbanClient={...service,...capabilities,decisionSnapshot:(board,query)=>decisionSnapshot(client,board,query,options.log),previewTaskRestart:restarts.previewTaskRestart,restartTask:restarts.restartTask,
+        queryActivity:(board,query)=>decisionAttentionActivity(client,capabilities.queryActivity??service.queryActivity,board,query,options.log),
         ...(records?{...records,recordExecutions:async(board:string,id:string)=>(await workLog.record(service,board,id)).kind==='decision'?records.recordExecutions(board,id):[]}:{}),
         archiveRecords:archival.archiveRecords,
         controlRecord:async(board,request)=>{if(request.action==='archive')return archival.archive(board,request);if(!records){
