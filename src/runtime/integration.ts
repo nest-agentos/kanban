@@ -58,7 +58,7 @@ export {claimDeliveryTarget,releaseDeliveryTarget,type DeliveryScope} from './au
 export type {AutomaticDeliveryOptions,AutomaticDeliveryState,AutomaticDeliveryPolicy} from './automatic-delivery-types';
 export {selectDeliverySteps,reviewKey,jobKey} from './delivery-policy';
 
-export {finishReviewCleanup,reviewCleanupKey,type ReviewCleanup,type ReviewCleanupPorts} from './item-operation-cleanup';
+export {finishReviewCleanup,requestReviewCleanupRetry,reviewCleanupKey,type ReviewCleanup,type ReviewCleanupPorts} from './item-operation-cleanup';
 export {cancellationKey,pendingCancellation,blocksOperation,cancellationSupported,requestCancellation,reconcileCancellation,scanCancellations,type ReviewCancellation,type ReviewCancellationPorts,type CancellableReviewJob} from './item-operation-cancellation';
 
 export {requireOperationAuthority,type OperationOrigin,type OperationAuthorityPorts,type OperationAuthorityContext} from './item-operation-authority';

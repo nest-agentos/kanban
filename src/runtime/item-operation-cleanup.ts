@@ -1,9 +1,23 @@
 import {sha256HexSync} from '../utils';
+import {requireValue} from '../rules';
 import {safeCode} from './diagnostics';
 import type {KanbanAutomationJournal} from './automation-journal';
 export interface ReviewCleanupPorts {scopeId?:string;journal:KanbanAutomationJournal;cleanup?(board:string,item:string,id:string):Promise<boolean>;cleanupReview?(input:ReviewCleanup&{boardId:string;itemId:string;scopeId?:string}):Promise<void>;log(event:{operationId:string;stage:string;result:'success'|'failure';code?:string;durationMs:number}):void}
-export interface ReviewCleanup {runId:string;operationId:string;attempt:number;state:'running'|'succeeded'|'failed';code?:string;retryFresh?:boolean;reviewState?:'pending'|'reviewed';reviewCode?:string;reviewOperationId?:string}
+export interface ReviewCleanup {runId:string;operationId:string;attempt:number;state:'running'|'succeeded'|'failed';code?:string;retryFresh?:boolean;reviewState?:'pending'|'reviewed';reviewCode?:string;reviewOperationId?:string;retryReceipts?:Record<string,string>;retryRequestId?:string}
 export const reviewCleanupKey=(board:string,item:string,scopeId?:string)=>'review-cleanup:'+JSON.stringify(scopeId?[board,item,scopeId]:[board,item]);
+export async function requestReviewCleanupRetry(options:ReviewCleanupPorts,board:string,item:string,runId:string,id:string,digest:string):Promise<void> {
+    const started=Date.now(),key=reviewCleanupKey(board,item,options.scopeId);
+    await options.journal.update<ReviewCleanup>(key,old=>{
+        const receipt=old?.retryReceipts?.[id];
+        if(receipt){requireValue(receipt===digest,'IDEMPOTENCY_CONFLICT');return old!;}
+        requireValue(old?.runId===runId&&old.state==='failed','OPERATION_CLEANUP_NOT_RETRYABLE');
+        requireValue(Object.keys(old.retryReceipts??{}).length<256,'OPERATION_HISTORY_LIMIT');
+        return {...old,attempt:old.attempt+(old.retryFresh?1:0),state:'running',code:undefined,retryFresh:undefined,
+            retryRequestId:id,retryReceipts:{...old.retryReceipts,[id]:digest}};
+    });
+    options.log({operationId:id,stage:'operation.cleanup.retry-registered',result:'success',durationMs:Date.now()-started});
+}
+
 /** Cleanup is owned by the successful delivery, not by a view or an automatic scan ID. */
 export async function finishReviewCleanup(options:ReviewCleanupPorts,board:string,item:string,runId:string,retry=false):Promise<boolean> {
     if(!options.cleanup)return true;
@@ -13,7 +27,7 @@ export async function finishReviewCleanup(options:ReviewCleanupPorts,board:strin
     if(previous?.runId===runId&&previous.state==='failed'&&!retry)return false;
     const attempt=previous?.runId===runId?previous.attempt+(retry&&previous.retryFresh?1:0):0;
     const operationId='review-cleanup-'+sha256HexSync(JSON.stringify([board,item,runId,attempt])).slice(0,40);
-    await options.journal.update<ReviewCleanup>(key,()=>({runId,operationId,attempt,state:'running',...(previous?.reviewState==='reviewed'?{reviewState:'reviewed' as const,reviewOperationId:previous.reviewOperationId??previous.operationId}:{})}));
+    await options.journal.update<ReviewCleanup>(key,()=>({runId,operationId,attempt,state:'running',...(previous?.runId===runId&&previous.retryReceipts?{retryReceipts:previous.retryReceipts,retryRequestId:previous.retryRequestId}:{}),...(previous?.reviewState==='reviewed'?{reviewState:'reviewed' as const,reviewOperationId:previous.reviewOperationId??previous.operationId}:{})}));
     const started=Date.now();
     try {
         const done=await options.cleanup(board,item,operationId);

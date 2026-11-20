@@ -5,7 +5,7 @@ export interface KanbanOperationField {id: string; label: string; choices: Kanba
 export interface KanbanOperationAttention {kind:'choice'|'authorization'|'recovery'}
 export interface KanbanOperationFact {
     id:string;state:'unavailable'|'ready'|'running'|'unknown'|'succeeded'|'failed'|'waiting-confirmation'|'skipped'|'cancelling'|'cancelled';
-    code?:string;runId?:string;sessionId?:string;
+    code?:string;runId?:string;requestId?:string;sessionId?:string;
 }
 export interface KanbanItemOperation extends KanbanOperationFact {
     group?: {id:string;label:string};

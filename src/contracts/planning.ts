@@ -6,6 +6,7 @@ export interface KanbanPlanning {
     priority: number; dependencies: string[]; references: string[];
 }
 export interface KanbanItemSummary {
+    delivery?:{state:'running'|'blocked'|'waiting-confirmation';stage:string;code?:string;scopeId?:string;retryCleanup?:boolean};
     executionCheckWaivers?:Array<Pick<import('./task-state').KanbanExecutionCheckWaiver,'id'|'dispatchId'>>;
     acceptanceResult?: import('./operation-waiver').KanbanAcceptanceResult;
     taskType?:import('./task-type').KanbanTaskType;
