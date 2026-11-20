@@ -153,7 +153,7 @@ export async function automaticDeliveryStatus(journal:KanbanAutomationJournal,bo
     return deliveryStatus({...state,steps:state.steps??legacySteps});
 }
 /** Read existing finalization facts in one snapshot without advancing work. */
-export async function automaticDeliveryStatuses(journal:KanbanAutomationJournal,targets:Array<{boardId:string;itemId:string}>,legacySteps:string[]=[]){
-    const states=await journal.getMany<State>(targets.map(target=>key(target.boardId,target.itemId)));
+export async function automaticDeliveryStatuses(journal:KanbanAutomationJournal,targets:Array<{boardId:string;itemId:string;scopeId?:string}>,legacySteps:string[]=[]){
+    const states=await journal.getMany<State>(targets.map(target=>key(target.boardId,target.itemId,target.scopeId)));
     return states.map(state=>state?deliveryStatus({...state,steps:state.steps??legacySteps}):undefined);
 }
