@@ -25,7 +25,7 @@ export async function decisionSnapshot(service:KanbanClient,board:string,query:K
         const page=records.value&&sections.has('page')?composePage(records.value,joined,rows,board,query,catalog,conversationCode):undefined;
         const attention:KanbanDecisionAttention|undefined=sections.has('attention')?{revision:records.value?.revision,...(conversationCode?{code:conversationCode}:{count:page?.attentionTotal??attentionRows(joined).length})}:undefined;
         log({operationId,boardId:board,stage:'decision.snapshot',result:'success',count:page?.decisionRows.length??attention?.count??0,durationMs:Date.now()-started});
-        return {attention,page:page&&{...page,dismissAvailable:!!service.controlRecord,dismissConversationAvailable:!!service.controlRecordConversation},boards:boards.value,resources:sections.has('projects')?catalog:undefined,resourceCode,observedAt:Date.now()};
+        return {dependencyBoards:page?dependencyBoards(joined):undefined,attention,page:page&&{...page,dismissAvailable:!!service.controlRecord,dismissConversationAvailable:!!service.controlRecordConversation},boards:boards.value,resources:sections.has('projects')?catalog:undefined,resourceCode,observedAt:Date.now()};
     }catch(error){log({operationId,boardId:board,stage:'decision.snapshot',result:'failure',code:safeCode(error,'DECISION_SNAPSHOT_FAILED'),durationMs:Date.now()-started});throw error;}
 }
 function validateQuery(query:KanbanDecisionQuery):void {
@@ -53,6 +53,15 @@ async function readConversations(service:KanbanClient,board:string,query:KanbanD
     const page=await records;
     if(!page||page.nextCursor)return [];
     return service.recordConversations(board,{recordIds:page.items.map(row=>row.id),includeDrafts:!query.archived,resource:query.resource});
+}
+function dependencyBoards(rows:KanbanDecisionRow[]):string[] {
+    const boards=new Set<string>();
+    for(const row of rows){
+        const progress=row.kind==='record'?row.value.progress:undefined;
+        if(progress?.boardId)boards.add(progress.boardId);
+        for(const followUp of progress?.followUps??[])boards.add(followUp.boardId);
+    }
+    return [...boards];
 }
 function attentionRows(rows:KanbanDecisionRow[]):KanbanDecisionRow[] {return rows.filter(row=>decisionRowPriority(row)===0);}
 function composePage(records:Awaited<ReturnType<KanbanClient['records']>>,rows:KanbanDecisionRow[],conversations:KanbanRecordConversation[],boardId:string,query:KanbanDecisionQuery,resources?:KanbanRecordResource[],conversationCode?:string) {

@@ -97,3 +97,20 @@ it('migrates active conversations into their board index and removes them when c
  expect(await rows()).toEqual([]);
  expect((await f.journal.findForBoard('record-conversation:','other',()=>true)).map(row=>row.key)).toEqual(['record-conversation:other']);
 });
+
+it('publishes delivery changes only after commit and ignores receipt-only edits',async()=>{
+ const f=await fixture([]),key='review-cleanup:'+JSON.stringify(['work','manager','repo']);
+ const states:Array<string|undefined>=[];
+ const notified=vi.fn(async()=>{states.push((await f.journal.get<{state:string}>(key))?.state);});
+ const journal=new KanbanAutomationJournal(f.fs,{directory:'/runtime',onDeliveryChange:notified});
+ await journal.open();
+ await journal.update(key,()=>({state:'failed',operationId:'cleanup',code:'WORKTREE_NOT_INTEGRATED'}));
+ expect(notified).toHaveBeenCalledExactlyOnceWith({boardId:'work',itemId:'manager',operationId:'cleanup'});
+ expect(states).toEqual(['failed']);
+ await journal.update(key,previous=>({...previous as object,retryReceipts:{prior:'digest'}}));
+ expect(notified).toHaveBeenCalledOnce();
+ const auto='automatic-delivery:'+JSON.stringify(['work','manager','repo']);
+ await journal.update(auto,()=>({id:'delivery',steps:['build','cleanup'],step:0,requests:{}}));
+ await journal.update(auto,old=>({...old as object,step:1}));
+ expect(notified).toHaveBeenCalledTimes(3);
+});

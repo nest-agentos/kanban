@@ -96,3 +96,9 @@ it('loads conversation details for the projected records and matching drafts onl
  await decisionSnapshot(f.source,'board',{archived:true});
  expect(f.recordConversations).toHaveBeenLastCalledWith('board',{recordIds:['decision'],includeDrafts:false});
 });
+
+it('includes cross-board delivery dependencies in the page response',async()=>{
+ const value=record('decision'),f=fixture([{...value,progress:{...value.progress!,boardId:'delivery',followUps:[{boardId:'cleanup',itemId:'manager',state:'blocked',phase:'cleanup'}]}}]);
+ const snapshot=await decisionSnapshot(f.source,'board',{sections:['page']});
+ expect(snapshot.dependencyBoards).toEqual(['delivery','cleanup']);
+});

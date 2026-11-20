@@ -1,5 +1,6 @@
 import {randomUUID} from '../utils';
 import {safeCode} from './diagnostics';
+import {deliveryProjectionChange,type DeliveryProjectionChange} from './delivery-projection-change';
 import type {RecordRun} from './record-progress-groups';
 import {activeRunHistory,readRun,runSummaries,checkpointRun,isRunMarker,readRunHistory,writeRunHistory,readCurrentRuns,migrateRunStorage} from './record-run-storage';
 import type {ISeqFileTransaction} from '@nestos/vfs-core';
@@ -95,14 +96,16 @@ export class KanbanAutomationJournal {
     /** Commit related checkpoints together; callbacks are synchronous and cannot perform I/O. */
     updateMany(changes:Array<{key:string;change(previous:unknown):unknown}>):Promise<void> {
         requireValue(changes.length<=128&&new Set(changes.map(row=>row.key)).size===changes.length,'INVALID_JOURNAL_BATCH');
+        const published:DeliveryProjectionChange[]=[];
         const pending=this.fs.meta.seq!.transaction!(async tx=>{
             for(const {key,change}of changes){
                 const raw=await tx.getEntry(this.path,key),previous=await this.decode(key,raw,tx),value=change(structuredClone(previous)),encoded=JSON.stringify(value);
                 requireValue(encoded!==undefined,'INVALID_JOURNAL_VALUE');
                 if(JSON.stringify(previous)===encoded)continue;
                 await this.write(tx,key,previous,value,encoded);
+                const fact=this.deliveryChange(key,previous,value);if(fact)published.push(fact);
             }
-        }).finally(()=>{this.writes.delete(pending);});
+        }).then(async()=>{for(const fact of published)await this.notifyDeliveryChange(fact);}).finally(()=>{this.writes.delete(pending);});
         this.writes.add(pending);return pending;
     }
     async drain(): Promise<void> {await Promise.allSettled([...this.writes]);}
@@ -116,13 +119,25 @@ export class KanbanAutomationJournal {
         this.writes.add(pending); return pending;
     }
     private async commit<T>(key: string, change: (previous: T | undefined) => T): Promise<T> {
-        return this.fs.meta.seq!.transaction!(async tx => {
+        const {value,fact}=await this.fs.meta.seq!.transaction!(async tx => {
             const raw = await tx.getEntry(this.path, key), previous = await this.decode<T>(key,raw,tx);
             const value = change(structuredClone(previous));
             const encoded = JSON.stringify(value);
-            if (encoded === JSON.stringify(previous)) return structuredClone(value);
-            await this.write(tx,key,previous,value,encoded!); return structuredClone(value);
+            if(encoded===JSON.stringify(previous))return {value:structuredClone(value),fact:undefined};
+            await this.write(tx,key,previous,value,encoded!);
+            return {value:structuredClone(value),fact:this.deliveryChange(key,previous,value)};
         });
+        if(fact)await this.notifyDeliveryChange(fact);
+        return value;
+    }
+    private deliveryChange(key:string,previous:unknown,value:unknown):DeliveryProjectionChange|undefined {
+        return this.options.onDeliveryChange?deliveryProjectionChange(key,previous,value):undefined;
+    }
+    private async notifyDeliveryChange(fact:DeliveryProjectionChange):Promise<void> {
+        const started=Date.now();
+        try{await this.options.onDeliveryChange?.(fact);}
+        catch(error){this.diagnostic({...fact,operation:'kanban.delivery.changed',operationId:fact.operationId??randomUUID(),stage:'delivery.change.notify',
+            result:'failure',code:safeCode(error,'DELIVERY_CHANGE_NOTIFICATION_FAILED'),durationMs:Date.now()-started});}
     }
     async artifact(dispatchId: string, value: unknown): Promise<KanbanArtifactRef[]> {
         const text = JSON.stringify(value ?? null), bytes = new TextEncoder().encode(text).byteLength;

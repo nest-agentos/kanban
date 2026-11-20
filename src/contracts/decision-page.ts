@@ -11,7 +11,7 @@ export interface KanbanDecisionQuery {resource?:KanbanExternalReference;cursor?:
 export interface KanbanDecisionPage extends KanbanRecordPage {decisionRows:KanbanDecisionRow[];conversationCode?:string;conversationSignature?:string;attentionTotal?:number;dismissAvailable?:boolean;dismissConversationAvailable?:boolean}
 export interface KanbanDecisionConversationQuery {recordIds:string[];includeDrafts:boolean;resource?:KanbanExternalReference}
 export interface KanbanDecisionAttention {count?:number;revision?:number;code?:string}
-export interface KanbanDecisionSnapshot {attention?:KanbanDecisionAttention;page?:KanbanDecisionPage;boards?:KanbanBoardSummary[];resources?:KanbanRecordResource[];resourceCode?:string;observedAt:number}
+export interface KanbanDecisionSnapshot {dependencyBoards?:string[];attention?:KanbanDecisionAttention;page?:KanbanDecisionPage;boards?:KanbanBoardSummary[];resources?:KanbanRecordResource[];resourceCode?:string;observedAt:number}
 
 export const DECISION_SORT_PREFERENCE_KEY='kanban.decision-sort.v1';
 export interface KanbanPreparedDecision {boardId:string;query:KanbanDecisionQuery;value?:KanbanDecisionSnapshot;code?:string}

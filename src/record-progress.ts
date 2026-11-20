@@ -53,7 +53,7 @@ function groupCompletion(facts:Fact[]):KanbanRecordProgress['completion'] {
 
 /** Task settlement remains intact while outstanding finalization controls decision completion. */
 export function recordFinalization(progress:KanbanRecordProgress,followUps:NonNullable<KanbanRecordProgress['followUps']>):KanbanRecordProgress {
-    if(progress.state!=='completed'||!followUps.length)return {...progress,followUps};
+    if((progress.state!=='completed'&&progress.reason!=='GROUP_SETTLEMENT_PENDING')||!followUps.length)return {...progress,followUps};
     const pending=followUps.find(row=>row.state==='unknown')??followUps.find(row=>row.state==='blocked')??followUps.find(row=>row.requiresConfirmation)??followUps[0];
     return {...progress,followUps,stage:'finalization',state:pending.state==='unknown'?'checking':pending.state==='blocked'||pending.requiresConfirmation?'needs-action':'running',
         boardId:pending.boardId,itemId:pending.itemId,reason:pending.code??(pending.requiresConfirmation?'confirmation-required':'finalization-pending')};

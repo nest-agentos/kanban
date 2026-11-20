@@ -6,6 +6,7 @@ export interface KanbanRuntimeDiagnostic {
     code?: string; operation?: string; boardId?: string; itemId?: string; count?: number;
 }
 export interface KanbanJournalOptions {
+    onDeliveryChange?(change:import('./delivery-projection-change').DeliveryProjectionChange):Promise<void>;
     directory?: string;
     artifactScheme?: string;
     diagnostic?(event: KanbanRuntimeDiagnostic): void;
