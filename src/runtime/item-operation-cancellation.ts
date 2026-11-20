@@ -2,7 +2,7 @@ import {sha256HexSync} from '../utils';
 import {safeCode} from './diagnostics';
 import type {KanbanItemOperationRequest} from '../contracts';
 import type {KanbanAutomationJournal} from './automation-journal';
-export interface CancellableReviewJob {id:string;boardId:string;itemId:string;action:string;phase:'prepared'|'submitting'|'settled';state:string;code?:string;managed?:unknown;request?:unknown}
+export interface CancellableReviewJob {id:string;boardId:string;itemId:string;action:string;phase:'prepared'|'submitting'|'settled';state:string;code?:string;managed?:unknown;managedBuild?:unknown;request?:unknown}
 export interface ReviewCancellationPorts<Job extends CancellableReviewJob> {
  uncancellableActions?:string[];journal:KanbanAutomationJournal;service:Pick<import('../contracts').KanbanService,'currentPrincipal'>;
  adapter:{cancel?(job:Job,operationId:string):Promise<'accepted'|'cancelled'|'unknown'>};
@@ -18,7 +18,7 @@ export const cancellationKey=(id:string)=>'review-operation-cancel:'+id;
 const indexKey='review-operation-cancellations';
 export const pendingCancellation=(value:ReviewCancellation|undefined)=>!!value&&['requested','accepted','unknown'].includes(value.state);
 export const blocksOperation=(value:ReviewCancellation|undefined)=>!!value&&!['failed','not-required'].includes(value.state);
-export function cancellationSupported<Job extends CancellableReviewJob>(options:ReviewCancellationPorts<Job>,job:Job):boolean {return !job.managed&&!options.uncancellableActions?.includes(job.action)&&!!(job.request?options.adapter.cancel:options.cancelOperation);}
+export function cancellationSupported<Job extends CancellableReviewJob>(options:ReviewCancellationPorts<Job>,job:Job):boolean {return !job.managed&&!job.managedBuild&&!options.uncancellableActions?.includes(job.action)&&!!(job.request?options.adapter.cancel:options.cancelOperation);}
 export async function requestCancellation<Job extends CancellableReviewJob>(options:ReviewCancellationPorts<Job>,board:string,request:KanbanItemOperationRequest,job:Job):Promise<void> {
     requireValue(request.confirmed===true&&request.cancel?.runId===job.id,'OPERATION_CONFIRMATION_REQUIRED');
     const actor=await options.service.currentPrincipal();
