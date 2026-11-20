@@ -30,5 +30,5 @@ export type KanbanWorkflowCommand =
     | {type: 'publish-plan'; plan: KanbanWorkPlan}
     | {type: 'prepare-dispatch'; itemId: string; dispatchId: string; trigger?: 'manual' | 'automatic'; estimate?: KanbanEstimate}
     | {type: 'reserve-task-slot'; dispatchId: string; fence: string}
-    | {type: 'observe-execution'; dispatchId: string; fence: string; outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled'; outputs?: KanbanArtifactRef[]; code?: string; executionSessionId?: string; taskSlot?: KanbanTaskSlotObservation; controlCapabilities?: {pause:'boundary'|'none';resume:boolean}}
+    | {type: 'observe-execution'; dispatchId: string; fence: string; outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled'; outputs?: KanbanArtifactRef[]; code?: string; executionSessionId?: string; taskSlot?: KanbanTaskSlotObservation; sourceHandoffTo?: string; controlCapabilities?: {pause:'boundary'|'none';resume:boolean}}
     | {type: 'accept-execution'; dispatchId: string; accept: boolean; waiverId?: string};

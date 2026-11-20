@@ -300,3 +300,19 @@ it('admits eight tasks with one automation worker and resumes only when an idle 
     expect((await admin.workflow('b')).dispatches.d0.taskSlot).toEqual({revision:3,waiting:false});
     expect((await admin.item('b','task-0')).item.owner?.token).toBe(d0.fence);
 });
+it('settles a verified source receipt atomically for its real management task',async()=>{
+    const f=await fixture();await f.run(f.managerApi,{type:'publish-plan',plan:f.plan});
+    await f.run(f.worker,{type:'prepare-dispatch',itemId:'schema',dispatchId:'source'});
+    const dispatch=(await f.managerApi.workflow('b')).dispatches.source;
+    const output={name:'schema',ref:'artifact:source',sha256:'a'.repeat(64),bytes:10};
+    const observe=(sourceHandoffTo:string)=>f.run(f.managerApi,{type:'observe-execution',dispatchId:dispatch.id,fence:dispatch.fence,
+        outcome:'succeeded',outputs:[output],sourceHandoffTo});
+    await expect(observe('api')).rejects.toMatchObject({code:'SOURCE_HANDOFF_SCOPE_INVALID'});
+    await f.run(f.managerApi,{type:'report-issue',itemId:'schema',issue:{id:'source-check',attemptId:dispatch.id,type:'error'}});
+    await expect(observe('management-root')).rejects.toMatchObject({code:'SOURCE_HANDOFF_BLOCKED'});
+    await f.run(f.managerApi,{type:'resolve-issue',itemId:'schema',attemptId:dispatch.id,issueId:'source-check',resolvedBy:'verified'});
+    await observe('management-root');
+    expect((await f.managerApi.item('b','schema')).item).toMatchObject({status:'completed',acceptanceResult:{scope:'source',dispatchId:'source'}});
+    expect((await f.managerApi.workflow('b')).dispatches.source.outcome).toBe('accepted');
+    expect((await f.managerApi.item('b','management-root')).item.status).toBe('backlog');
+});

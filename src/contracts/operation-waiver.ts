@@ -7,5 +7,5 @@ export interface KanbanOperationWaiver {
     operations: Array<{id: string; cause: 'direct' | 'dependency'; previousState: string; previousRunId?: string}>;
 }
 export interface KanbanAcceptanceResult {
-    dispatchId: string; outcome: 'passed' | 'waived'; at: number; actor: KanbanActor; waiverId?: string;
+    dispatchId: string; outcome: 'passed' | 'waived'; scope?: 'source'; at: number; actor: KanbanActor; waiverId?: string;
 }

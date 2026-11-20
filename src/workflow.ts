@@ -9,6 +9,7 @@ import {principal} from './identity';
 import {publishPlan, requireCoordinator, type ApplyWorkCommand} from './workflow-plans';
 import {catalog} from './planning';
 import {requireTaskCapacity,selectTaskSlot,taskSlotAvailable} from './task-capacity';
+import {managementTaskOwner} from './runtime/coordination-rules';
 import {executionObservationChanged} from './execution-observation';
 import {continueExecution} from './workflow-continuation';
 export function isWorkflowCommand(command: KanbanCommand): command is KanbanWorkflowCommand {
@@ -80,15 +81,28 @@ function observe(state: KanbanState, command: Extract<KanbanWorkflowCommand,{typ
     const taskSlot=selectTaskSlot(item,dispatch,command.taskSlot);
     if (!executionObservationChanged(dispatch, {...command,taskSlot})) return false;
     if(taskSlot)dispatch.taskSlot=taskSlot;
+    const sourceHandoff=sourceHandoffApproved(state,item,command,outputs);
     if(command.outcome==='succeeded') {
         const required=state.workflow!.plans[dispatch.planId].definitions[item.id].outputs;
         requireValue(required.every(name=>outputs.some(output=>output.name===name)),'REQUIRED_OUTPUT_MISSING');
-        item.status=state.board.policy.review==='assignee'?'completed':'review';if(item.status==='completed') item.closedAt=now;item.resultRef=`kanban:dispatch:${dispatch.id}`;dispatch.outputs=structuredClone(outputs);
+        item.status=sourceHandoff||state.board.policy.review==='assignee'?'completed':'review';
+        if(item.status==='completed')item.closedAt=now;
+        if(sourceHandoff)item.acceptanceResult={dispatchId:dispatch.id,outcome:'passed',scope:'source',at:now,actor:{...actor}};
+        item.resultRef=`kanban:dispatch:${dispatch.id}`;dispatch.outputs=structuredClone(outputs);
     } else if(command.outcome==='failed'||command.outcome==='cancelled') {
         item.status='backlog';item.blocked={reason:command.code ?? 'EXECUTION_FAILED',at:now};delete item.owner;
         if(item.control?.dispatchId===dispatch.id&&item.control.action!=='cancel'){const controlId=item.control.id;delete item.control;if(state.board.executionControl?.controls[item.id]===controlId)delete state.board.executionControl.controls[item.id];}
     }
-    dispatch.outcome=command.outcome==='succeeded'&&state.board.policy.review==='assignee'?'accepted':command.outcome;dispatch.code=command.code;item.updatedAt=now;item.revision++;dispatch.itemRevision=item.revision;
+    dispatch.outcome=command.outcome==='succeeded'&&(sourceHandoff||state.board.policy.review==='assignee')?'accepted':command.outcome;dispatch.code=command.code;item.updatedAt=now;item.revision++;dispatch.itemRevision=item.revision;
+    return true;
+}
+function sourceHandoffApproved(state:KanbanState,item:import('./contracts').KanbanItem,command:Extract<KanbanWorkflowCommand,{type:'observe-execution'}>,outputs:KanbanArtifactRef[]):boolean {
+    if(command.sourceHandoffTo===undefined)return false;
+    const owner=managementTaskOwner(state.board,item);
+    requireValue(command.outcome==='succeeded'&&outputs.length>0&&owner?.id===command.sourceHandoffTo&&owner.id!==item.id&&
+        owner.deletedAt===undefined&&!['completed','cancelled'].includes(owner.status)&&owner.control?.action!=='cancel','SOURCE_HANDOFF_SCOPE_INVALID');
+    requireValue(!state.board.lifecycle&&!item.blocked&&item.control?.action!=='cancel'&&
+        !item.issues?.some(issue=>issue.attemptId===command.dispatchId&&!issue.resolvedBy),'SOURCE_HANDOFF_BLOCKED');
     return true;
 }
 function reserveTaskSlot(state:KanbanState,command:Extract<KanbanWorkflowCommand,{type:'reserve-task-slot'}>,actor:KanbanActor):void {
