@@ -122,13 +122,23 @@ it('keeps recurring decisions and their drafts in the recurring view only', asyn
     ]);
 });
 
-it('defaults to unfinished decisions and exposes completed and archived decisions through explicit filters', async () => {
+it('defaults to all states and exposes archived decisions through an explicit filter', async () => {
     const completed = {state:'completed' as const,lastActivityAt:2};
     const f=fixture([record('pending'),{...record('done'),progress:completed},{...record('archive'),progress:completed,archivedAt:3}]);
     const ids=async (query:Parameters<typeof decisionSnapshot>[2])=>
         (await decisionSnapshot(f.source,'board',query)).page?.decisionRows.map(row=>row.value.id);
-    expect(await ids({})).toEqual(['pending']);
+    expect(await ids({})).toEqual(['done','pending']);
     expect(await ids({states:['completed']})).toEqual(['done']);
-    expect(await ids({includeArchived:true})).toEqual(['archive','pending']);
+    expect(await ids({includeArchived:true})).toEqual(['archive','done','pending']);
     expect(await ids({archived:true})).toEqual(['archive']);
+});
+
+it('collects all authorized source pages and rejects a revision change',async()=>{
+    const f=fixture();
+    f.records.mockResolvedValueOnce({revision:3,total:2,items:[record('first')],nextCursor:'next'} as never).mockResolvedValueOnce({revision:3,total:2,items:[record('second')]} as never);
+    const page=(await decisionSnapshot(f.source,'board')).page!;
+    expect(page.items.map(row=>row.id).sort()).toEqual(['first','second']);
+    expect(f.records).toHaveBeenLastCalledWith('board',expect.objectContaining({cursor:'next'}));
+    f.records.mockResolvedValueOnce({revision:3,total:2,items:[record('first')],nextCursor:'next'} as never).mockResolvedValueOnce({revision:4,total:2,items:[record('second')]} as never);
+    await expect(decisionSnapshot(f.source,'board')).rejects.toMatchObject({code:'CURSOR_STALE'});
 });

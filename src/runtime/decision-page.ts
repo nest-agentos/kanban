@@ -15,7 +15,7 @@ export async function decisionSnapshot(service:KanbanClient,board:string,query:K
         const [records,conversations,boards,resources]=await readSources(service,board,query,sections);
         if(records.status==='rejected')throw records.reason;
         if(boards.status==='rejected')throw boards.reason;
-        if(records.value?.nextCursor)throw new KanbanError('DECISION_RECORD_PAGE_INCOMPLETE');
+
         const conversationCode=conversations.status==='rejected'?safeCode(conversations.reason,'DECISION_CONVERSATIONS_READ_FAILED'):undefined;
         const resourceCode=resources.status==='rejected'?safeCode(resources.reason,'RESOURCE_CATALOG_FAILED'):undefined;
         for(const [stage,code] of [['conversations',conversationCode],['resources',resourceCode]])if(code)log({operationId,boardId:board,stage:'decision.snapshot.'+stage,result:'failure',code,durationMs:Date.now()-started});
@@ -48,11 +48,22 @@ function readSources(service:KanbanClient,board:string,query:KanbanDecisionQuery
     const pageNeeded=sections.has('page');
     const resourcesNeeded=sections.has('projects')||pageNeeded&&query.sort?.startsWith('project-');
     return Promise.allSettled([
-        pageNeeded?service.records(board,decisionRecordsQuery(query)):Promise.resolve(undefined),
+        pageNeeded?readAllRecords(service,board,query):Promise.resolve(undefined),
         pageNeeded?service.recordConversations?.(board)??Promise.resolve([]):Promise.resolve([]),
         sections.has('catalog')?service.catalog():Promise.resolve(undefined),
         resourcesNeeded?service.recordResources?.()??Promise.resolve([]):Promise.resolve(undefined),
     ] as const);
+}
+async function readAllRecords(service:KanbanClient,board:string,query:KanbanDecisionQuery) {
+    const filters=decisionRecordsQuery(query);
+    let page=await service.records(board,filters);
+    const revision=page.revision,items=[...page.items];
+    while(page.nextCursor) {
+        page=await service.records(board,{...filters,cursor:page.nextCursor});
+        if(page.revision!==revision)throw new KanbanError('CURSOR_STALE');
+        items.push(...page.items);
+    }
+    return {revision,total:items.length,items};
 }
 function composePage(records:Awaited<ReturnType<KanbanClient['records']>>,conversations:KanbanRecordConversation[],boardId:string,query:KanbanDecisionQuery,resources?:KanbanRecordResource[],conversationCode?:string) {
     const rows=composeRows(records.items,conversations,query);

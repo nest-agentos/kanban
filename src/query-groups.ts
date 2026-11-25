@@ -1,4 +1,4 @@
-import {kanbanTaskType,kanbanAttentionRank} from './contracts';
+import {kanbanTaskType} from './contracts';
 import type {KanbanItemQuery,KanbanItemSummary,KanbanTaskGroup} from './contracts';
 
 /** Resolve ownership before pagination so a child cannot orphan its manager. */
@@ -23,11 +23,17 @@ export function managementGroups(roots:KanbanItemSummary[],all:KanbanItemSummary
         const rows=children.get(owner.id)??[];rows.push(row);children.set(owner.id,rows);
     }
     return roots.filter(row=>kanbanTaskType(row)==='coordination').map(row=>{
-        const items=(children.get(row.id)??[]).sort((a,b)=>Number(preferred?.has(b.id)??false)-Number(preferred?.has(a.id)??false)||kanbanAttentionRank(a)-kanbanAttentionRank(b)||a.planning.priority-b.planning.priority||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
+        const items=(children.get(row.id)??[]).sort((a,b)=>Number(preferred?.has(b.id)??false)-Number(preferred?.has(a.id)??false)||compareDisplayId(a,b));
         return {parentId:row.id,total:items.length,items:items.slice(0,6)};
     });
 }
 
 export function managementGrouping(query:KanbanItemQuery):boolean {
     return query.groupBy==='management'&&!['archive','closed'].includes(query.view??'all');
+}
+
+export function compareDisplayId(a:KanbanItemSummary,b:KanbanItemSummary):number {
+    if(a.number!==undefined&&b.number!==undefined)return a.number-b.number||a.id.localeCompare(b.id);
+    if(a.number!==undefined||b.number!==undefined)return a.number!==undefined?-1:1;
+    return a.id.localeCompare(b.id,undefined,{numeric:true});
 }

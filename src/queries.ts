@@ -1,4 +1,4 @@
-import {managementRoots,managementGroups,managementGrouping} from './query-groups';
+import {managementRoots,managementGroups,managementGrouping,compareDisplayId} from './query-groups';
 import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank} from './contracts';
 import {projectKanbanTask} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
@@ -16,7 +16,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     all = all.map(item => ({...item, task: projectKanbanTask(item, state.workflow, now, all)}));
     const selected = all.filter(item => matchesQuery(item, filters, state.board));
     const matches = (managementGrouping(query)?managementRoots(selected,all):selected).sort(filters.view === 'archive'
-        ? (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.id.localeCompare(b.id) : query.groupBy==='management'?attentionOrder:order);
+        ? (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.id.localeCompare(b.id) : query.groupBy==='management'?attentionOrder:query.parentId?compareDisplayId:order);
     const start=queryPageStart(cursor,matches,fingerprint,revision);
     const progress = progressByParent(state, all);
     all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));

@@ -16,20 +16,21 @@ function fixture(){
     children[8].blocked={reason:'WORKSPACE_INPUT_REQUIRED',at:1};children[9].status='completed';
     state.board.items=[manager,...children,item('standalone')];return {state,manager,children};
 }
-it('paginates management roots, includes planning tasks and bounds unfinished previews with attention first',()=>{
+it('paginates management roots, includes planning tasks and bounds unfinished previews in display order',()=>{
     const f=fixture(),page=queryItems(f.state,{view:'all',groupBy:'management',limit:1},undefined,2);
     expect(page.total).toBe(2);expect(page.items[0]).toMatchObject({id:'manager',taskType:'coordination',task:{phase:'waiting-input'}});
     expect(page.groups?.[0]).toMatchObject({parentId:'manager',total:9});expect(page.groups?.[0].items).toHaveLength(6);
-    expect(page.groups?.[0].items[0].id).toBe('child-8');expect(page.groups?.[0].items.some(row=>row.id==='child-9')).toBe(false);
+    expect(page.groups?.[0].items[0].id).toBe('child-0');expect(page.groups?.[0].items.some(row=>row.id==='child-9')).toBe(false);
     const next=queryItems(f.state,{view:'all',groupBy:'management',limit:1,cursor:page.nextCursor},undefined,2);
     expect(next.items.map(row=>row.id)).toEqual(['standalone']);
 });
 it('retains the manager for child search and phase filters and places aggregate progress in the active view',()=>{
     const f=fixture();
-    for(const filters of [{search:'child-8'},{phase:'waiting-input' as const},{view:'in-progress' as const}]){
+    for(const filters of [{search:'child-8'},{phase:'waiting-input' as const}]){
         const page=queryItems(f.state,{view:'all',groupBy:'management',...filters},undefined,2);
         expect(page.items.map(row=>row.id)).toEqual(['manager']);expect(page.groups?.[0].items[0].id).toBe('child-8');
     }
+    expect(queryItems(f.state,{view:'in-progress',groupBy:'management'},undefined,2).groups?.[0].items[0].id).toBe('child-0');
     expect(queryItems(f.state,{view:'all',parentId:'manager',limit:1},undefined,2).attentionItems?.[0].id).toBe('child-8');
     expect(()=>queryItems(f.state,{groupBy:'invalid'} as never)).toThrow('INVALID_GROUPING');
 });
@@ -54,4 +55,13 @@ it('projects preview activity in one batch and retains managers when a matching 
 it('keeps closed and archive views flat instead of promoting a completed child into an active manager',()=>{
  const f=fixture(),closed=queryItems(f.state,{view:'closed',groupBy:'management'},undefined,2);
  expect(closed.items.map(row=>row.id)).toEqual(['child-9']);expect(closed.groups).toBeUndefined();
+});
+
+it('orders execution tasks by display number before pagination without changing dependencies',()=>{
+    const f=fixture();
+    f.state.board.items=[f.manager,item('ten',{number:10,planning:{kind:'task',parentId:'manager',priority:1,dependencies:['two'],references:[]}}),item('two',{number:2,planning:{kind:'task',parentId:'manager',priority:3,dependencies:[],references:[]}})];
+    const first=queryItems(f.state,{view:'all',parentId:'manager',limit:1});
+    const second=queryItems(f.state,{view:'all',parentId:'manager',limit:1,cursor:first.nextCursor});
+    expect(first.items[0].id).toBe('two');
+    expect(second.items[0]).toMatchObject({id:'ten',planning:{dependencies:['two']}});
 });
