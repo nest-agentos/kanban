@@ -62,9 +62,9 @@ export class KanbanAutomationJournal {
     activeRuns<T>(board:string):Promise<T[]> {return activeRunHistory(this.fs.meta.seq!,this.runsPath,board);}
     activeRecordRuns<T>(board:string,recordId:string):Promise<T[]> {return activeRecordRuns(this.fs.meta.seq!,this.runsPath,board,recordId);}
     run<T>(board:string,id:string):Promise<T|undefined> {return readRun(this.fs.meta.seq!,this.runsPath,board,id);}
-    appendRecurringRun<T extends RecordRun>(board:string,value:T,context:unknown):Promise<T> {
+    appendRecurringRun<T extends RecordRun>(board:string,value:T,context:unknown,assertAdmission?:(tx:ISeqFileTransaction)=>Promise<void>):Promise<T> {
         const started=Date.now(),pending=this.fs.meta.seq!.transaction!(async tx=>{
-            const saved=await appendRecurringRun(tx,this.runsPath,this.path,board,value),key='record-context:'+value.id;
+            const saved=await appendRecurringRun(tx,this.runsPath,this.path,board,value,assertAdmission),key='record-context:'+value.id;
             await updateBoardIndex(tx,'record-runs:'+board,[],[value],this.indexPath);
             const existing=await tx.getEntry(this.path,key);if(existing===null)await tx.setEntry(this.path,key,JSON.stringify(context));
             else requireValue(JSON.stringify(JSON.parse(existing))===JSON.stringify(context),'RECURRENCE_CONTEXT_CONFLICT');

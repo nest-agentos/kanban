@@ -37,6 +37,7 @@ export function applyRecord(state: KanbanState, command: RecordCommand, actor: K
         requireReviewer(state.board,actor);requireValue(principal(actor).kind==='human','FORBIDDEN');
         requireValue(record.kind==='decision'&&record.archivedAt===undefined&&!['cancelled','cancelling'].includes(record.status),'DECISION_NOT_EDITABLE');
         requireValue(record.revision===command.expectedRecordRevision,'RECURRENCE_REVISION_CONFLICT');
+        if(command.recurrence?.state==='paused'||record.recurrence?.state==='paused')record.recurrencePauseRevision=record.revision+1;
         if(command.recurrence){validateRecurrence(command.recurrence);record.recurrence=structuredClone(command.recurrence);record.recurrenceRevision=record.revision+1;record.hadRecurrence=true;}
         else {delete record.recurrence;delete record.recurrenceRevision;}
         record.updatedAt=now;record.revision++;return;

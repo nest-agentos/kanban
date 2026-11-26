@@ -19,6 +19,8 @@ export interface KanbanReadView {
     records: import('./contracts').KanbanRecordSummary[];
 }
 export interface KanbanStore {
+    /** Validate a new recurring run using the same transaction as its journal commit. */
+    assertRecurrenceAdmission?(tx:import('@nestos/vfs-core').ISeqFileTransaction,boardId:string,recordId:string,revision:number):Promise<void>;
     entity?(boardId: string, kind: 'item' | 'record', id: string): Promise<KanbanStoredEntity | null>;
     boardId?(number: number): Promise<string | null>;
     view?(id: string): Promise<KanbanReadView | null>;

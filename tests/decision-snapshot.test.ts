@@ -87,7 +87,7 @@ it('combines project alternatives, status alternatives, and optional archived ro
     const f=fixture([row('waiting','one','waiting'),row('archived','two','completed',true),row('other','three','waiting'),row('active','two','running')]);
     const query={resources:[project('one'),project('two')],states:['waiting','completed'] as Array<'waiting'|'completed'>};
     expect((await decisionSnapshot(f.source,'board',query)).page?.decisionRows.map(entry=>entry.value.id)).toEqual(['waiting']);
-    expect((await decisionSnapshot(f.source,'board',{...query,includeArchived:true})).page?.decisionRows.map(entry=>entry.value.id)).toEqual(['archived','waiting']);
+    expect((await decisionSnapshot(f.source,'board',{...query,includeArchived:true})).page?.decisionRows.map(entry=>entry.value.id)).toEqual(['waiting','archived']);
     expect(f.records).toHaveBeenLastCalledWith('board',{kind:'decision',limit:200,resources:query.resources,includeArchived:true,recurring:false});
     expect(f.catalog).not.toHaveBeenCalled();expect(f.recordResources).not.toHaveBeenCalled();
 });
@@ -122,13 +122,27 @@ it('keeps recurring decisions and their drafts in the recurring view only', asyn
     ]);
 });
 
-it('defaults to unfinished decisions and exposes completed and archived decisions through explicit filters', async () => {
+it('includes completed decisions at the end and omits archived decisions unless requested', async () => {
     const completed = {state:'completed' as const,lastActivityAt:2};
     const f=fixture([record('pending'),{...record('done'),progress:completed},{...record('archive'),progress:completed,archivedAt:3}]);
     const ids=async (query:Parameters<typeof decisionSnapshot>[2])=>
         (await decisionSnapshot(f.source,'board',query)).page?.decisionRows.map(row=>row.value.id);
-    expect(await ids({})).toEqual(['pending']);
+    expect(await ids({})).toEqual(['pending','done']);
     expect(await ids({states:['completed']})).toEqual(['done']);
-    expect(await ids({includeArchived:true})).toEqual(['archive','pending']);
+    expect(await ids({includeArchived:true})).toEqual(['pending','done','archive']);
     expect(await ids({archived:true})).toEqual(['archive']);
+});
+
+it('orders by progress groups before slicing pages and uses numeric decision references within each group',async()=>{
+    const row=(id:string,number:number,state:NonNullable<KanbanRecordSummary['progress']>['state'],reason?:string)=>({
+        ...record(id),number,progress:{state,lastActivityAt:2,reason},
+    });
+    const blocked=Array.from({length:50},(_,i)=>row('blocked-'+i,i+1,'failed'));
+    const f=fixture([row('completed',10,'completed'),row('cancelled',12,'cancelled'),
+        row('planning',99,'waiting','awaiting-execution'),row('pending-9',9,'running'),row('pending-10',10,'waiting'),...blocked]);
+    f.recordConversations.mockResolvedValue([]);
+    const {page:first}=await decisionSnapshot(f.source,'board');
+    const {page:next}=await decisionSnapshot(f.source,'board',{cursor:first!.nextCursor});
+    expect(first!.decisionRows.map(row=>row.value.id)).toEqual(blocked.map(row=>row.id).reverse());
+    expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-10','pending-9','planning','cancelled','completed']);
 });

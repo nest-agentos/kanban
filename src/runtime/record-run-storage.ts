@@ -99,9 +99,10 @@ async function indexedWindow(reader:Reader,path:string,keyPrefix:string,limit:nu
     const rows=values.slice(0,limit);return {rows:rows.map(row=>row.row),...(values.length>limit?{next:rows.at(-1)!.key}:{})};
 }
 /** Insert one recurring run without decoding unrelated history. */
-export async function appendRecurringRun<T extends RecordRun>(tx:ISeqFileTransaction,path:string,source:string,board:string,value:T):Promise<T> {
+export async function appendRecurringRun<T extends RecordRun>(tx:ISeqFileTransaction,path:string,source:string,board:string,value:T,assertAdmission?:(tx:ISeqFileTransaction)=>Promise<void>):Promise<T> {
     const existing=await tx.getEntry(path,runKey(board,value.id));
     if(existing)return (await restoreRows<T>(tx,path,[JSON.parse(existing)]))[0];
+    await assertAdmission?.(tx);
     const sourceKey=family+board,raw=await tx.getEntry(source,sourceKey);
     requireValue(raw===null||isRunMarker(sourceKey,raw),'RECORD_RUN_STORAGE_INCOMPLETE');
     const count=raw===null?0:(JSON.parse(raw) as {count:number}).count,{hot,body}=splitRun(value as Saved,count);

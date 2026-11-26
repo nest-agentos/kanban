@@ -82,7 +82,8 @@ export function recurrenceAdmission(ports:Ports) {
             ports.log({operationId:intent.id,boardId:intent.boardId,stage:'recurrence.admit',result:'success',durationMs:now()-started});return saved;
         } catch(error) {
             const code=safeCode(error,'RECURRENCE_ADMISSION_UNKNOWN');
-            const saved=await update(intent,row=>['settled','admitted'].includes(row.phase)?row:{...row,phase:'unknown',code,updatedAt:now()});
+            const skipped=code==='RECURRENCE_RESERVATION_SUPERSEDED';
+            const saved=await update(intent,row=>!active(row)||row.phase==='admitted'?row:{...row,phase:skipped?'skipped':'unknown',code,updatedAt:now()});
             ports.log({operationId:intent.id,boardId:intent.boardId,stage:'recurrence.admit',result:'failure',code,durationMs:now()-started});return saved;
         }
     }

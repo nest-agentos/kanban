@@ -2,11 +2,15 @@ import type {KanbanDecisionRow as DecisionTableRow} from './decision-page';
 import {DEFAULT_DECISION_SORT,decisionSorts,type DecisionSort} from './decision-page';
 import {decisionRowPriority,decisionRowState} from './decision-row-state';
 
+const identifier=(row:DecisionTableRow)=>row.kind==='record'?String(row.value.number??row.value.id):'';
+const stableOrder=(left:DecisionTableRow,right:DecisionTableRow)=>left.value.id.localeCompare(right.value.id)||left.kind.localeCompare(right.kind);
 const textCollator=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
 export function decisionSort(value:unknown):DecisionSort {
     return decisionSorts.includes(value as DecisionSort)?value as DecisionSort:DEFAULT_DECISION_SORT;
 }
 export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow,sort:DecisionSort,projectLabel?:(row:DecisionTableRow)=>string,collator=textCollator):number {
+    if(sort==='priority')return decisionGroup(left)-decisionGroup(right)
+        ||compareSegmentedIdentifiers(identifier(right),identifier(left),collator)||stableOrder(left,right);
     const byTitle=sort.startsWith('title-');
     const drafts=Number(right.kind==='conversation')-Number(left.kind==='conversation');
     if(byTitle&&drafts)return drafts;
@@ -16,15 +20,23 @@ export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow
     const progress=states.indexOf(decisionRowState(left).state)-states.indexOf(decisionRowState(right).state);
     const projects=sort.startsWith('project-')?collator.compare(projectLabel?.(left)??'',projectLabel?.(right)??''):0;
     // Every page belongs to one board; the shared visible reference prefix is constant.
-    const identifier=(row:DecisionTableRow)=>row.kind==='record'?String(row.value.number??row.value.id):'';
     const titles=byTitle?compareSegmentedIdentifiers(identifier(left),identifier(right),collator)||collator.compare(left.value.title??'',right.value.title??''):0;
-    const orders:Record<DecisionSort,number>={
+    const orders:Record<Exclude<DecisionSort,'priority'>,number>={
         'title-asc':titles,'title-desc':-titles,
         'activity-desc':activity,'activity-asc':-activity,'created-desc':created,'created-asc':-created,
         'progress-asc':progress,'progress-desc':-progress,'project-asc':projects,'project-desc':-projects,
         attention:sort==='attention'?decisionRowPriority(left)-decisionRowPriority(right)||activity:0,
     };
-    return orders[sort]||left.value.id.localeCompare(right.value.id)||left.kind.localeCompare(right.kind);
+    return orders[sort]||stableOrder(left,right);
+}
+
+function decisionGroup(row:DecisionTableRow):number {
+    const {state,reason}=decisionRowState(row);
+    if(['completed','cancelled','rejected','superseded'].includes(state))return 3;
+    if(state==='draft'||reason==='confirm-decision'||reason==='awaiting-execution'
+        ||row.kind==='record'&&!reason&&(row.value.status==='draft'||state==='waiting'&&!row.value.progress&&!row.value.itemIds?.length))return 2;
+    if(['needs-action','failed','checking'].includes(state))return 0;
+    return 1;
 }
 
 /** Compare each numeric identifier segment as an integer, including values beyond Number precision. */

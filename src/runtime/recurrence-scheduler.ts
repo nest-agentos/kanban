@@ -66,6 +66,7 @@ export function createRecurrenceScheduler(service:KanbanClient,journal:KanbanAut
             const intent=await admission.adopt(board,reservation);
             const result=await admission.reconcile(intent);
             if(result.phase==='settled')await settle(board,record,result,result.settledAt??now());
+            if(result.phase==='skipped')await releaseReservation(board,record.id,result.id);
         }
     }
     async function settle(board:string,record:KanbanProjectRecord,intent:RecurrenceIntent,settledAt:number) {
@@ -73,7 +74,10 @@ export function createRecurrenceScheduler(service:KanbanClient,journal:KanbanAut
             const nextAt=afterSettlement(record.recurrence,settledAt);
             await journal.update<Cursor>(cursorKey(board,record.id),old=>old&&old.revision===record.recurrenceRevision?{revision:old.revision,nextAt}:old??{revision:record.recurrenceRevision!,nextAt});
         }
-        await journalCommand(journal,service,board,'recurrence-settle:'+intent.id,{type:'settle-record-recurrence',recordId:record.id,roundId:intent.id});
+        await releaseReservation(board,record.id,intent.id);
+    }
+    async function releaseReservation(board:string,recordId:string,roundId:string) {
+        await journalCommand(journal,service,board,'recurrence-settle:'+roundId,{type:'settle-record-recurrence',recordId,roundId});
     }
     async function schedule(board:string,record:KanbanProjectRecord) {
         const config=record.recurrence!,revision=record.recurrenceRevision!,current=now(),key=cursorKey(board,record.id);
