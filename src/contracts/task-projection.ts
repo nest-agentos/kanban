@@ -29,7 +29,8 @@ function terminalFact(item:Item):Fact|undefined {
     if(item.status==='review')return {phase:'review',actions:['review']};
 }
 function issueFact(item:Item,dispatch?:KanbanDispatch):Fact|undefined {
-    const issue=item.issues?.find(i=>(!item.executionEpoch||!!dispatch)&&!i.resolvedBy&&(!dispatch||i.attemptId===dispatch.id));
+    const issues=item.issues?.filter(i=>(!item.executionEpoch||!!dispatch)&&!i.resolvedBy&&(!dispatch||i.attemptId===dispatch.id)).reverse();
+    const issue=issues?.find(i=>i.type==='clarification'||i.handler!=='self')??issues?.[0];
     if(issue)return {phase:issue.type==='clarification'?'waiting-input':'error',reason:issue.id,...(issue.summary?{reasonDetail:issue.summary}:{}),actions:['resolve']};
 }
 function controlFact(item:Item):Fact|undefined {

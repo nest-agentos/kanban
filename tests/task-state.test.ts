@@ -79,6 +79,21 @@ it('projects unresolved issues, concrete analysis errors and observation unknown
     expect(projectKanbanTask({...item,planning:{...item.planning!,dependencies:['cancelled']}},undefined,1000000,[{id:'cancelled',status:'cancelled'}])).toMatchObject({phase:'waiting-dependency',reason:'DEPENDENCY_CANCELLED:cancelled'});
 });
 
+it('projects the latest self-handled issue while prioritizing issues requiring a response',async()=>{
+    const f=await fixture(),item=await f.item();
+    const issues: NonNullable<KanbanItem['issues']>=[
+        {id:'old',attemptId:'a',type:'error',handler:'self',summary:'Earlier unfinished work'},
+        {id:'new',attemptId:'a',type:'error',handler:'self',summary:'Current implementation gap'},
+    ];
+    const project=()=>projectKanbanTask({...item,issues},undefined,1000000);
+    expect(project()).toMatchObject({reason:'new',reasonDetail:'Current implementation gap'});
+    issues.unshift({id:'question',attemptId:'a',type:'clarification',handler:'parent'});
+    expect(project()).toMatchObject({reason:'question',phase:'waiting-input'});
+    issues[0].resolvedBy='answer';
+    expect(project()).toMatchObject({reason:'new',phase:'error'});
+    expect(issues.map(issue=>issue.id)).toEqual(['question','old','new']);
+});
+
 it('persists legacy deadlines from the original creation time during the shared startup scan',async()=>{
     const f=await fixture(),before=await f.item();
     await f.store.update('board','legacy-test','legacy-test',state=>{delete state!.board.items.find(row=>row.id==='task')!.launch;return state!;});
