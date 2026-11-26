@@ -385,7 +385,14 @@ async function readManagementTasks(options:Options,boardId:string,runs:KanbanRec
             options.log({operationId:runs[0].id,boardId,stage:'record.management-tasks.read',result:'failure',code,durationMs:Date.now()-started});
         }
     }
-    for(const run of runs)run.managementTasks=idsFor(run).map(id=>tasks.get(id)??{id,code:'TASK_GROUP_UNAVAILABLE'});
+    for(const run of runs){
+        run.managementTasks=idsFor(run).map(id=>tasks.get(id)??{id,code:'TASK_GROUP_UNAVAILABLE'});
+        const blocked=run.managementTasks.find(row=>row.task?.phase==='error'||row.task?.phase==='waiting-input');
+        if(run.state==='running'&&blocked?.task){
+            run.state='blocked';
+            run.code=blocked.task.reason??'TASK_GROUP_BLOCKED';
+        }
+    }
 }
 
 function view(run: KanbanRecordExecution): KanbanRecordExecution {

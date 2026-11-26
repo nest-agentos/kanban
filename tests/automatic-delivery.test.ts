@@ -166,6 +166,19 @@ it('retries only a proven unadmitted precondition with a new frozen identity and
  const retried=f.run.mock.calls[0][1];expect(retried.operationId).not.toBe(old.operationId);expect(retried.expectedRevision).toBe('new-revision');
  expect(await f.journal.get('automatic-precondition-retry:'+old.operationId)).toEqual(old);
 });
+it('retries a settled blocked build only when the host finds a reusable artifact',async()=>{
+ const f=await fixture();f.options.plan=async()=>({steps:['build','cleanup']});
+ const automatic=automaticDelivery(f.options);
+ await automatic.scan();
+ const original=f.run.mock.calls[0][1];
+ f.jobs.set('build',{id:'build',runId:original.operationId,state:'failed',enabled:true,code:'OPERATION_RESULT_AGENT_BLOCKED'});
+ await automatic.scan();
+ f.options.retryPrecondition=async()=>false;
+ await automatic.scan();expect(f.run).toHaveBeenCalledOnce();
+ f.options.retryPrecondition=async()=>true;
+ await automatic.scan();expect(f.run).toHaveBeenCalledTimes(2);
+ expect(f.run.mock.calls[1][1].operationId).not.toBe(original.operationId);
+});
 it('advances explicitly waived steps without running or cleaning them and preserves independent operations',async()=>{
  const f=await fixture(),base=f.options.view;
  f.options.view=async()=>{const view=await base();return {...view,skippedActions:['build','deploy','accept','merge','cleanup'],operations:view.operations.map(row=>['build','deploy','accept','merge'].includes(row.id)?{...row,state:'skipped',enabled:false}:row)};};

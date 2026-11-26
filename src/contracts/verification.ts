@@ -1,10 +1,11 @@
 import type {KanbanProjectRecord} from './context';
-export type KanbanVerificationMode = 'full' | 'quick' | 'release' | 'build' | 'source';
+export type KanbanVerificationMode = 'full' | 'quick' | 'release' | 'build' | 'source' | 'build-cleanup';
 export type KanbanVerificationOptions = Pick<KanbanProjectRecord, 'verificationLevel' | 'deliveryMode'>;
 const options = {
     full: {verificationLevel: 'full', deliveryMode: 'release'},
     quick: {verificationLevel: 'quick', deliveryMode: 'release'},
     release: {verificationLevel: 'none', deliveryMode: 'release'},
+    'build-cleanup': {verificationLevel: 'none', deliveryMode: 'build-cleanup'},
     build: {verificationLevel: 'none', deliveryMode: 'build'},
     source: {verificationLevel: 'none', deliveryMode: 'source'},
 } as const;
@@ -16,7 +17,7 @@ export function kanbanVerificationOptions(mode: string): KanbanVerificationOptio
 export function kanbanVerificationMode(value: KanbanVerificationOptions & Pick<KanbanProjectRecord,'deliveryOptions'>): KanbanVerificationMode {
     value=value.deliveryOptions??value;
     if (value.verificationLevel === 'full' || value.verificationLevel === 'quick') return value.verificationLevel;
-    return value.deliveryMode === 'source' ? 'source' : value.deliveryMode === 'build' ? 'build' : 'release';
+    return value.deliveryMode ?? (value.verificationLevel === undefined ? 'build-cleanup' : 'release');
 }
 
 export interface KanbanRecordDelivery {boardId:string;recordId:string;revision:number;mode:KanbanVerificationMode;editable:boolean;code?:string}

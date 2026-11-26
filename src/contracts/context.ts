@@ -25,9 +25,9 @@ export interface KanbanProjectRecord {
     externalRefs?: import('./configuration').KanbanExternalReference[];
     completion?:'manual'|'automatic';
     discussionSessionId?:string;
-    deliveryOptions?:{verificationLevel:'full'|'quick'|'none';deliveryMode:'release'|'source'|'build';revision:number};
+    deliveryOptions?:{verificationLevel:'full'|'quick'|'none';deliveryMode:'release'|'source'|'build'|'build-cleanup';revision:number};
     verificationLevel?: 'full' | 'quick' | 'none';
-    deliveryMode?: 'release' | 'source' | 'build';
+    deliveryMode?: 'release' | 'source' | 'build' | 'build-cleanup';
     coordination?: {manager: KanbanPrincipal; executor?: KanbanPrincipal};
     number?: number;
     originRunId?: string; id: string; kind: 'log' | 'decision'; title: string; content: string; rationale?: string;

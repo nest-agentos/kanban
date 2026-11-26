@@ -105,14 +105,15 @@ async function resumeConfirmedOperation(options:Options,state:State):Promise<Sta
         const resumed=await options.journal.update<State>(key(state.boardId,state.itemId,state.scopeId),old=>({...old!,code:undefined}));
         await reportDelivery(options,resumed);return resumed;
     }
-    if(entry?.enabled&&!entry.runId&&state.code&&await options.retryPrecondition?.(state.boardId,state.itemId,action,state.code)){
-        const previous=state.requests[action];
+    const previous=state.requests[action];
+    if(previous&&entry?.enabled&&(!entry.runId||entry.state==='failed'&&entry.runId===previous.operationId)
+        &&state.code&&await options.retryPrecondition?.(state.boardId,state.itemId,action,state.code)){
         await options.journal.update('automatic-precondition-retry:'+previous.operationId,old=>old??previous);
         const request={...previous,operationId:state.id+'-'+action+'-'+sha256HexSync(view.revision).slice(0,12),expectedRevision:view.revision};
         return options.journal.update<State>(key(state.boardId,state.itemId,state.scopeId),old=>({...old!,code:undefined,requests:{...old!.requests,[action]:request}}));
     }
-    if(entry?.state!=='skipped'&&(entry?.state!=='succeeded'||!entry.runId))return state;
-    return options.journal.update<State>(key(state.boardId,state.itemId,state.scopeId),old=>({...old!,code:undefined,step:old!.step+1,resolvedBy:entry.runId}));
+    if(!view.skippedActions?.includes(action)&&entry?.state!=='skipped'&&(entry?.state!=='succeeded'||!entry.runId))return state;
+    return options.journal.update<State>(key(state.boardId,state.itemId,state.scopeId),old=>({...old!,code:undefined,step:old!.step+1,resolvedBy:entry?.runId}));
 }
 async function advance(options:Options,state:State,manualOrder?:string[]) {
     const storageKey=key(state.boardId,state.itemId,state.scopeId),action=actions(state)[state.step];if(!await admitted(options,state))return;
