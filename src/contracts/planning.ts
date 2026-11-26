@@ -30,6 +30,7 @@ export interface KanbanItemSummary {
 export interface KanbanArchivedItem {item: KanbanItem; archivedAt: number; reason: string}
 export interface KanbanItemQuery {
     groupBy?: 'management';
+    sort?: 'number-desc';
     ids?:string[];includeDeleted?: boolean; excludeArchived?:boolean; excludePlanning?:boolean;
     restartedFrom?: string;
     phase?: import('./task-state').KanbanTaskPhase;

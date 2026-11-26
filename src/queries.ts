@@ -15,8 +15,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     const fingerprint = JSON.stringify(Object.fromEntries(Object.entries({...filters, view: filters.view ?? 'ready'}).sort(([a], [b]) => a.localeCompare(b)))), revision = state.board.revision;
     all = all.map(item => ({...item, task: projectKanbanTask(item, state.workflow, now, all)}));
     const selected = all.filter(item => matchesQuery(item, filters, state.board));
-    const matches = (managementGrouping(query)?managementRoots(selected,all):selected).sort(filters.view === 'archive'
-        ? (a, b) => (b.archivedAt ?? 0) - (a.archivedAt ?? 0) || a.id.localeCompare(b.id) : query.groupBy==='management'?attentionOrder:order);
+    const matches = (managementGrouping(query)?managementRoots(selected,all):selected).sort(itemOrder(query));
     const start=queryPageStart(cursor,matches,fingerprint,revision);
     const progress = progressByParent(state, all);
     all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));
@@ -29,6 +28,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
 function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuery):void {
     requireValue(query.groupBy===undefined||query.groupBy==='management','INVALID_GROUPING');
     requireValue(!query.groupBy||!query.parentId,'INVALID_GROUPING');
+    requireValue(query.sort===undefined||query.sort==='number-desc'&&!!query.parentId,'INVALID_SORT');
     requireValue(Number.isSafeInteger(limit) && limit >= 1 && limit <= 200, 'INVALID_PAGE_SIZE');
     requireValue(['ready', 'backlog', 'in-progress', 'review', 'closed', 'proposed', 'archive', 'all'].includes(query.view ?? 'ready'), 'INVALID_VIEW');
     for (const field of ['area', 'milestone', 'parentId', 'kind', 'sessionId', 'search', 'restartedFrom'] as const) if (filters[field] !== undefined) requireValue(typeof filters[field] === 'string' && filters[field]!.length <= 256, 'INVALID_FILTER');
@@ -49,6 +49,11 @@ function queryPageStart(cursor:string|undefined,matches:KanbanItemSummary[],fing
 }
 function order(a: KanbanItemSummary, b: KanbanItemSummary): number {
     return a.planning.priority - b.planning.priority || a.createdAt - b.createdAt || a.id.localeCompare(b.id);
+}
+function itemOrder(query: KanbanItemQuery): (a: KanbanItemSummary, b: KanbanItemSummary) => number {
+    if(query.sort==='number-desc')return (a,b)=>(b.number??0)-(a.number??0)||order(a,b);
+    if(query.view==='archive')return (a,b)=>(b.archivedAt??0)-(a.archivedAt??0)||a.id.localeCompare(b.id);
+    return query.groupBy==='management'?attentionOrder:order;
 }
 function attentionOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
     return kanbanAttentionRank(a)-kanbanAttentionRank(b)||order(a,b);

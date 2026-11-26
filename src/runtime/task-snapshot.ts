@@ -31,7 +31,7 @@ async function taskSections(service:KanbanClient,board:KanbanTaskSnapshot['board
     read:<T>(stage:string,operation:(()=>Promise<T>)|undefined)=>Promise<KanbanTaskRead<T>|undefined>) {
     const {item,archive}=detail,{id:boardId}=board,{id:itemId}=item,coordination=kanbanTaskType(item)==='coordination';
     const group=item.planning?.execution==='children';
-    const query={parentId:itemId,view:'all' as const,limit:50};
+    const query={parentId:itemId,view:'all' as const,sort:'number-desc' as const,limit:50};
     const phase=(detail.task??projectKanbanTask(item)).phase;
     const [resources,operations,planning,execution,recovery,children,workResources,successors]=await Promise.all([
         read('resources',service.recordResources&&(()=>service.recordResources!())),

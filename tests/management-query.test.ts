@@ -55,3 +55,18 @@ it('keeps closed and archive views flat instead of promoting a completed child i
  const f=fixture(),closed=queryItems(f.state,{view:'closed',groupBy:'management'},undefined,2);
  expect(closed.items.map(row=>row.id)).toEqual(['child-9']);expect(closed.groups).toBeUndefined();
 });
+
+it('sorts numbered children numerically before paging and keeps unnumbered children at the end',()=>{
+    const f=fixture();
+    f.state.board.items=[f.manager,{...f.children[0],number:2},{...f.children[1],number:12},f.children[2],
+        {...f.children[3],number:19},{...f.children[4],number:5}];
+    const options={view:'all',parentId:'manager',sort:'number-desc',limit:2} as const;
+    const first=queryItems(f.state,options);
+    const second=queryItems(f.state,{...options,cursor:first.nextCursor});
+    const third=queryItems(f.state,{...options,cursor:second.nextCursor});
+    expect(first.items.map(row=>row.number)).toEqual([19,12]);
+    expect(second.items.map(row=>row.number)).toEqual([5,2]);
+    expect(third.items.map(row=>row.id)).toEqual(['child-2']);
+    expect(()=>queryItems(f.state,{view:'all',parentId:'manager',cursor:first.nextCursor})).toThrow('CURSOR_SCOPE_MISMATCH');
+    expect(queryItems(f.state,{view:'all',parentId:'manager'}).items[0].number).toBe(2);
+});
