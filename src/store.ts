@@ -1,5 +1,7 @@
 import {restoreTaskIdentity} from './task-identity';
 import {numberEntities, boardCounterKey, boardNumberKey, counter, allocateBoardNumber, patchBoardNumber} from './numbering';
+import {recurrenceReservationPaused} from './recurrence-fence';
+import {requireValue} from './rules';
 import {hydrateEntity, rowKey} from './storage-codec';
 import type { KanbanEvent, KanbanArchivedItem } from './contracts';
 import { FSError, type IFileSystem } from '@nestos/vfs-core';
@@ -51,6 +53,13 @@ export class SeqKanbanStore implements KanbanStore {
         const raw = await this.fs.meta.seq!.getEntry(this.path, key(id));
         const indexed = indexedView(raw); if (indexed) return indexed;
         const state = await this.read(id); return state ? viewFromState(state) : null;
+    }
+    async assertRecurrenceAdmission(tx:import('@nestos/vfs-core').ISeqFileTransaction,boardId:string,recordId:string,revision:number):Promise<void> {
+        const raw=await tx.getEntry(this.path,key(boardId));
+        const view=indexedView(raw)??(raw&&viewFromState(JSON.parse(raw) as KanbanState));
+        const record=view&&view.records.find(row=>row.id===recordId);
+        requireValue(record&&record.status==='confirmed'&&record.archivedAt===undefined&&record.deletedAt===undefined,'DECISION_NOT_CONFIRMED');
+        requireValue(!recurrenceReservationPaused(record,revision),'RECURRENCE_RESERVATION_SUPERSEDED');
     }
     async entity(boardId: string, kind: 'item' | 'record', id: string) {
         const selected = rowKey(kind, boardId, id), manifest = key(boardId);

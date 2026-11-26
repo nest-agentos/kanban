@@ -26,7 +26,7 @@ export function decisionRows(records:KanbanRecordSummary[],conversations:KanbanR
 
 function normalizedTitle(value:string):string {return value.normalize('NFKC').trim().toLowerCase();}
 
-export function decisionPageFilter(rows:KanbanDecisionRow[],query:KanbanDecisionQuery,includeCompletedByDefault=false) {
+export function decisionPageFilter(rows:KanbanDecisionRow[],query:KanbanDecisionQuery,includeCompletedByDefault=true) {
     const search=normalizedTitle(query.search??'');
     if(search)rows=rows.filter(row=>normalizedTitle(row.value.title??'').includes(search));
     const attention=new Set(rows.filter(row=>decisionRowPriority(row)===0));

@@ -14,6 +14,7 @@ export interface KanbanProjectRecord {
     recurrence?:import('./recurrence').KanbanRecurrence;
     hadRecurrence?:true;
     recurrenceRevision?:number;
+    recurrencePauseRevision?:number;
     /** Read-only projection of the persisted scheduler cursor. */
     recurrenceNextAt?:number;
     recurrenceAdmissionCode?:string;

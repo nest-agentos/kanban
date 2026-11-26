@@ -4,11 +4,13 @@ import {KanbanError} from '../ports';
 import {boardDeletionBlockers} from './board-deletion-inspection';
 import type {KanbanAutomationJournal} from './automation-journal';
 import type {KanbanRuntimeExtension} from './runtime-ports';
+import {recurrenceIntentKey,type RecurrenceIntent} from './recurrence-admission';
 import {safeCode} from './diagnostics';
 export async function verifyRuntimeLifecycle(service:KanbanService,journal:KanbanAutomationJournal,board:KanbanBoard,command:KanbanCommand) {
     if(command.type==='settle-record-recurrence'){
         const run=await journal.run<import('../contracts').KanbanRecordExecution>(board.id,command.roundId);
-        if(!run||run.recordId!==command.recordId||!['completed','failed','cancelled'].includes(run.state))throw new KanbanError('RECURRENCE_SETTLEMENT_UNCONFIRMED');
+        const skipped=run?false:await skippedReservation(journal,board.id,command.recordId,command.roundId);
+        if(!skipped&&(!run||run.recordId!==command.recordId||!['completed','failed','cancelled'].includes(run.state)))throw new KanbanError('RECURRENCE_SETTLEMENT_UNCONFIRMED');
     }
     if(command.type==='archive-record')await verifyRecordArchive(journal,board.id,command.recordId,id=>service.records(id,{kind:'decision',includeArchived:true,limit:200}));
     if(command.type==='delete-item') {
@@ -23,6 +25,11 @@ export async function verifyRuntimeLifecycle(service:KanbanService,journal:Kanba
             if(!['cancelled','rejected','superseded'].includes(record.status))throw new KanbanError('RECORD_CANCEL_REQUIRED');
         }
     }
+}
+async function skippedReservation(journal:KanbanAutomationJournal,boardId:string,recordId:string,roundId:string):Promise<boolean> {
+    const intent=await journal.get<RecurrenceIntent>(recurrenceIntentKey(roundId));
+    return intent?.phase==='skipped'&&intent.code==='RECURRENCE_RESERVATION_SUPERSEDED'
+        &&intent.id===roundId&&intent.boardId===boardId&&intent.recordId===recordId;
 }
 export function runtimeLifecycle(service:KanbanService & {quiesce():Promise<void>;dispose():Promise<void>},journal:KanbanAutomationJournal,extensions:KanbanRuntimeExtension[],beforeScan:()=>Promise<void>) {
     let stopping=false,pending:Promise<void>|undefined,closing:Promise<void>|undefined,disposing:Promise<void>|undefined;

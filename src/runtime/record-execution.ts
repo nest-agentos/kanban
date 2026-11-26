@@ -15,6 +15,7 @@ import type {KanbanBoard, KanbanClient, KanbanCommand, KanbanProjectRecord, Kanb
 import {KanbanAutomationJournal} from './automation-journal';
 import {requireValue} from '../rules';
 import {safeCode} from './diagnostics';
+import {recurrenceReservationPaused} from '../recurrence-fence';
 import {recurrenceIntentKey,type RecurrenceIntent} from './recurrence-admission';
 
 interface SavedRun extends KanbanRecordExecution {
@@ -26,6 +27,7 @@ interface SavedRun extends KanbanRecordExecution {
     sourceBoardId: string; record: KanbanProjectRecord; automation?: NonNullable<KanbanBoard['automation']>}
 type RunReceipt = Pick<SavedRun, 'id' | 'sourceBoardId' | 'recordId' | 'recordRevision' | 'requestRevision' | 'placement'> & {schema?: 2};
 interface Options {
+    store?:import('../ports').KanbanStore;
     recurringAutomation?:import('./runtime-ports').KanbanRuntimeOptions['recurringAutomation'];
     projectManagementTask?(boardId:string,itemId:string,task:import('../contracts').KanbanTaskProjection):Promise<import('../contracts').KanbanTaskProjection>;
     dependencyRecords?(board:string):Promise<import('../contracts').KanbanRecordSummary[]>;
@@ -91,6 +93,7 @@ export function createRecordExecution(options: Options) {
             const reservation=current.recurrenceFence?.pending.find(row=>row.id===intent.id);
             requireValue(reservation&&reservation.configRevision===intent.configRevision&&reservation.scheduledAt===intent.scheduledAt&&JSON.stringify(reservation.record)===JSON.stringify(intent.record),'RECURRENCE_RESERVATION_MISSING');
             const existing=await options.journal.run<SavedRun>(intent.boardId,intent.id);
+            requireValue(existing||!recurrenceReservationPaused(current,intent.configRevision),'RECURRENCE_RESERVATION_SUPERSEDED');
             const placement=existing ? existing.placement : options.recurringAutomation||intent.record.recurrence?.manualChecklist?'new-board':undefined;
             const request={operationId:intent.id,recordId:intent.recordId,expectedRevision:intent.record.revision,placement} as const;
             return resume(existing ? await freezeOperation(options,request,existing) : await prepare(options,intent.boardId,request,frozen));
@@ -186,7 +189,10 @@ async function prepare(options: Options, boardId: string, request: KanbanRecordR
     if(round){
         const candidate:SavedRun={...newRun({...board,automation},record,request,id),recurring:true,scheduledAt:round.scheduledAt,recurrenceRevision:round.configRevision};
         const context={sourceBoardId:boardId,recordId:record.id,recordRevision:record.revision,runId:id};
-        return freezeOperation(options,request,await options.journal.appendRecurringRun(boardId,candidate,context));
+        const store=options.store,revision=round.configRevision;
+        requireValue(store?.assertRecurrenceAdmission,'RECURRENCE_FENCE_UNAVAILABLE');
+        const run=await options.journal.appendRecurringRun(boardId,candidate,context,tx=>store.assertRecurrenceAdmission!(tx,boardId,record.id,revision));
+        return freezeOperation(options,request,run);
     }
     if(record.hadRecurrence&&control?.after==='restart'){
         const existing=await options.journal.run<SavedRun>(boardId,id);
