@@ -78,3 +78,6 @@ export {conversationDraftRemovalBlocker} from './record-conversation';
 export type {KanbanRecordDraftRemovalRequest,KanbanRecordDraftRemovalResult} from './record-conversation';
 
 export type {KanbanRecordDelivery} from './verification';
+
+export {projectKanbanSkills, affectedKanbanSkillSessions} from './skill-contributions';
+export type {KanbanSkillContribution, KanbanSkillScope, KanbanSkillProjection, KanbanSkillResource, KanbanSkillSource, KanbanSkillProvider, KanbanSkillProviderContext} from './skill-contributions';
