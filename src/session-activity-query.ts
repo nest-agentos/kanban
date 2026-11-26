@@ -1,4 +1,4 @@
-import {managementRoots,managementGroups,managementGrouping} from './query-groups';
+import {managementRoots,managementGroups,managementGrouping,planningPoolOrder} from './query-groups';
 import {kanbanAttentionRank} from './contracts';
 import {sha256HexSync} from './utils';
 import type {KanbanService, KanbanSessionActivityQuery, KanbanSessionItemPage, KanbanSessionItemSummary} from './contracts';
@@ -30,11 +30,13 @@ async function filteredSessionItems(core:KanbanService,boardId:string,query:Kanb
     if(owners.revision!==revision||(await core.query(boardId,{...flat,limit:1})).revision!==revision) throw new KanbanError('CURSOR_STALE');
     const projected=new Map(rows.map(row=>[row.id,row]));
     const all=owners.items.map(row=>projected.get(row.id)??row);
-    const roots=managementGrouping(filters)?managementRoots(matching,all).sort((a,b)=>kanbanAttentionRank(a)-kanbanAttentionRank(b)||a.planning.priority-b.planning.priority||a.id.localeCompare(b.id)):matching;
+    const grouped=managementGrouping(filters);
+    const roots=grouped?planningPoolOrder(managementRoots(matching,all)
+        .sort((a,b)=>kanbanAttentionRank(a)-kanbanAttentionRank(b)||a.planning.priority-b.planning.priority||a.id.localeCompare(b.id))):matching;
     const scope=sha256HexSync(JSON.stringify({filters,execution,limit})), signature=sha256HexSync(JSON.stringify(matching.map(row=>row.id)));
     const start=activityPageStart(cursor,{scope,revision,signature},roots);
     const items=roots.slice(start,start+limit);
-    return {revision,total:roots.length,items,...(managementGrouping(filters)?{groups:managementGroups(items,all,new Set(matching.map(row=>row.id)))}:{}),...(start+items.length<roots.length?{nextCursor:JSON.stringify({scope,revision,signature,after:items.at(-1)!.id})}: {})};
+    return {revision,total:roots.length,items,...(grouped?{groups:managementGroups(items,all,new Set(matching.map(row=>row.id)))}:{}),...(start+items.length<roots.length?{nextCursor:JSON.stringify({scope,revision,signature,after:items.at(-1)!.id})}: {})};
 }
 function matchesExecution(row: KanbanSessionItemSummary, filter: string): boolean {
     const session=row.execution;if(!session||session.stale) return false;

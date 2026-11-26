@@ -1,4 +1,4 @@
-import {managementRoots,managementGroups,managementGrouping} from './query-groups';
+import {managementRoots,managementGroups,managementGrouping,planningPoolOrder} from './query-groups';
 import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank} from './contracts';
 import {projectKanbanTask} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
@@ -15,13 +15,15 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     const fingerprint = JSON.stringify(Object.fromEntries(Object.entries({...filters, view: filters.view ?? 'ready'}).sort(([a], [b]) => a.localeCompare(b)))), revision = state.board.revision;
     all = all.map(item => ({...item, task: projectKanbanTask(item, state.workflow, now, all)}));
     const selected = all.filter(item => matchesQuery(item, filters, state.board));
-    const matches = (managementGrouping(query)?managementRoots(selected,all):selected).sort(itemOrder(query));
+    const grouped = managementGrouping(query);
+    const ordered = (grouped?managementRoots(selected,all):selected).sort(itemOrder(query));
+    const matches = grouped?planningPoolOrder(ordered):ordered;
     const start=queryPageStart(cursor,matches,fingerprint,revision);
     const progress = progressByParent(state, all);
     all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));
     const enriched=new Map(all.map(item=>[item.id,item]));
     const items = matches.slice(start, start + limit).map(item => enriched.get(item.id)!);
-    return {revision,boardNumber:state.board.number,total:matches.length,items,...(managementGrouping(query)?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)))}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
+    return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)))}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
         nextCursor: JSON.stringify({revision, after: items.at(-1)!.id, filter: fingerprint}),
     } : {})};
 }

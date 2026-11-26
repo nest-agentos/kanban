@@ -2,6 +2,8 @@ import {expect,it,vi} from 'vitest';
 import {createBoardState} from '../src/board';
 import {queryItems} from '../src/queries';
 import {querySessionItems} from '../src/session-activity-query';
+import {managementGroups} from '../src/query-groups';
+import {summary} from '../src/planning';
 import {reduce} from '../src/reducer';
 import type {KanbanItem,KanbanService} from '../src/contracts';
 
@@ -69,4 +71,21 @@ it('sorts numbered children numerically before paging and keeps unnumbered child
     expect(third.items.map(row=>row.id)).toEqual(['child-2']);
     expect(()=>queryItems(f.state,{view:'all',parentId:'manager',cursor:first.nextCursor})).toThrow('CURSOR_SCOPE_MISMATCH');
     expect(queryItems(f.state,{view:'all',parentId:'manager'}).items[0].number).toBe(2);
+});
+
+it('pages planning cards by ascending task number and previews only unfinished children',()=>{
+    const f=fixture();
+    for(const [index,number] of [19,2,12,8,7,14,5,17,6,4].entries())f.children[index].number=number;
+    f.children[7].status='cancelled';
+    delete f.children[8].blocked;
+    const manager={...f.manager,status:'backlog' as const,taskType:'coordination' as const,number:12,sessionIds:[]};
+    const root=summary(manager),active=f.children.map(summary);
+    const page=managementGroups([root],[root,...active])[0];
+    expect(page.total).toBe(8);
+    expect(page.items.map(row=>row.number)).toEqual([2,5,6,7,8,12]);
+    f.state.board.items=[manager,item('new',{number:19,status:'backlog'}),item('old',{number:2,status:'backlog'})];
+    const query={view:'all',groupBy:'management',limit:2} as const;
+    const first=queryItems(f.state,query);
+    expect(first.items.map(row=>row.number)).toEqual([2,12]);
+    expect(queryItems(f.state,{...query,cursor:first.nextCursor}).items.map(row=>row.number)).toEqual([19]);
 });

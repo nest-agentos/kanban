@@ -1,4 +1,4 @@
-import {kanbanTaskType,kanbanAttentionRank} from './contracts';
+import {kanbanTaskType,kanbanAttentionRank,kanbanColumnStatus} from './contracts';
 import type {KanbanItemQuery,KanbanItemSummary,KanbanTaskGroup} from './contracts';
 
 /** Resolve ownership before pagination so a child cannot orphan its manager. */
@@ -23,9 +23,31 @@ export function managementGroups(roots:KanbanItemSummary[],all:KanbanItemSummary
         const rows=children.get(owner.id)??[];rows.push(row);children.set(owner.id,rows);
     }
     return roots.filter(row=>kanbanTaskType(row)==='coordination').map(row=>{
-        const items=(children.get(row.id)??[]).sort((a,b)=>Number(preferred?.has(b.id)??false)-Number(preferred?.has(a.id)??false)||kanbanAttentionRank(a)-kanbanAttentionRank(b)||a.planning.priority-b.planning.priority||a.createdAt-b.createdAt||a.id.localeCompare(b.id));
-        return {parentId:row.id,total:items.length,items:items.slice(0,6)};
+        const items=children.get(row.id)??[];
+        return {parentId:row.id,total:items.length,items:preview(items,isPlanningPool(row),preferred)};
     });
+}
+
+/** Preserve other columns' positions in the shared page while ordering planning cards by number. */
+export function planningPoolOrder(rows:KanbanItemSummary[]):KanbanItemSummary[] {
+    const planning=rows.filter(isPlanningPool).sort(numberOrder);
+    let index=0;
+    return rows.map(row=>isPlanningPool(row)?planning[index++]:row);
+}
+
+function isPlanningPool(row:KanbanItemSummary):boolean {
+    return kanbanColumnStatus(row)==='backlog';
+}
+
+function numberOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
+    return (a.number??Infinity)-(b.number??Infinity)||0;
+}
+
+function preview(items:KanbanItemSummary[],planning:boolean,preferred?:Set<string>):KanbanItemSummary[] {
+    const selected=items.sort((a,b)=>Number(preferred?.has(b.id)??false)-Number(preferred?.has(a.id)??false)
+        ||(planning?numberOrder(a,b):0)||kanbanAttentionRank(a)-kanbanAttentionRank(b)
+        ||a.planning.priority-b.planning.priority||a.createdAt-b.createdAt||a.id.localeCompare(b.id)).slice(0,6);
+    return planning?selected.sort(numberOrder):selected;
 }
 
 export function managementGrouping(query:KanbanItemQuery):boolean {
