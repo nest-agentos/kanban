@@ -30,7 +30,7 @@ export function managementGroups(roots:KanbanItemSummary[],all:KanbanItemSummary
 
 /** Preserve other columns' positions in the shared page while ordering planning cards by number. */
 export function planningPoolOrder(rows:KanbanItemSummary[]):KanbanItemSummary[] {
-    const planning=rows.filter(isPlanningPool).sort(numberOrder);
+    const planning=rows.filter(isPlanningPool).sort(compareItemNumbers);
     let index=0;
     return rows.map(row=>isPlanningPool(row)?planning[index++]:row);
 }
@@ -39,15 +39,15 @@ function isPlanningPool(row:KanbanItemSummary):boolean {
     return kanbanColumnStatus(row)==='backlog';
 }
 
-function numberOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
+export function compareItemNumbers(a:KanbanItemSummary,b:KanbanItemSummary):number {
     return (a.number??Infinity)-(b.number??Infinity)||0;
 }
 
 function preview(items:KanbanItemSummary[],planning:boolean,preferred?:Set<string>):KanbanItemSummary[] {
     const selected=items.sort((a,b)=>Number(preferred?.has(b.id)??false)-Number(preferred?.has(a.id)??false)
-        ||(planning?numberOrder(a,b):0)||kanbanAttentionRank(a)-kanbanAttentionRank(b)
+        ||(planning?compareItemNumbers(a,b):0)||kanbanAttentionRank(a)-kanbanAttentionRank(b)
         ||a.planning.priority-b.planning.priority||a.createdAt-b.createdAt||a.id.localeCompare(b.id)).slice(0,6);
-    return planning?selected.sort(numberOrder):selected;
+    return planning?selected.sort(compareItemNumbers):selected;
 }
 
 export function managementGrouping(query:KanbanItemQuery):boolean {

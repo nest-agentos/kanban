@@ -89,3 +89,15 @@ it('pages planning cards by ascending task number and previews only unfinished c
     expect(first.items.map(row=>row.number)).toEqual([2,12]);
     expect(queryItems(f.state,{...query,cursor:first.nextCursor}).items.map(row=>row.number)).toEqual([19]);
 });
+
+it('keeps unfinished children above terminal children with numeric ordering across page boundaries',()=>{
+    const f=fixture();
+    f.state.board.items=[f.manager,{...f.children[0],number:12},{...f.children[1],number:2,status:'completed'},
+        {...f.children[2],number:5},{...f.children[3],number:10,status:'cancelled'},{...f.children[4],number:19},f.children[5]];
+    const query={view:'all',parentId:'manager',sort:'unfinished-number-asc',limit:3} as const;
+    const first=queryItems(f.state,query);
+    const second=queryItems(f.state,{...query,cursor:first.nextCursor});
+    expect(first.items.map(row=>row.number)).toEqual([5,12,19]);
+    expect(second.items.map(row=>row.number)).toEqual([undefined,2,10]);
+    expect(second.items.map(row=>row.status)).toEqual(['open','completed','cancelled']);
+});

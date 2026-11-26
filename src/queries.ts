@@ -1,4 +1,4 @@
-import {managementRoots,managementGroups,managementGrouping,planningPoolOrder} from './query-groups';
+import {managementRoots,managementGroups,managementGrouping,planningPoolOrder,compareItemNumbers} from './query-groups';
 import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank} from './contracts';
 import {projectKanbanTask} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
@@ -30,7 +30,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
 function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuery):void {
     requireValue(query.groupBy===undefined||query.groupBy==='management','INVALID_GROUPING');
     requireValue(!query.groupBy||!query.parentId,'INVALID_GROUPING');
-    requireValue(query.sort===undefined||query.sort==='number-desc'&&!!query.parentId,'INVALID_SORT');
+    requireValue(query.sort===undefined||!!query.parentId&&['number-desc','unfinished-number-asc'].includes(query.sort),'INVALID_SORT');
     requireValue(Number.isSafeInteger(limit) && limit >= 1 && limit <= 200, 'INVALID_PAGE_SIZE');
     requireValue(['ready', 'backlog', 'in-progress', 'review', 'closed', 'proposed', 'archive', 'all'].includes(query.view ?? 'ready'), 'INVALID_VIEW');
     for (const field of ['area', 'milestone', 'parentId', 'kind', 'sessionId', 'search', 'restartedFrom'] as const) if (filters[field] !== undefined) requireValue(typeof filters[field] === 'string' && filters[field]!.length <= 256, 'INVALID_FILTER');
@@ -54,6 +54,7 @@ function order(a: KanbanItemSummary, b: KanbanItemSummary): number {
 }
 function itemOrder(query: KanbanItemQuery): (a: KanbanItemSummary, b: KanbanItemSummary) => number {
     if(query.sort==='number-desc')return (a,b)=>(b.number??0)-(a.number??0)||order(a,b);
+    if(query.sort==='unfinished-number-asc')return (a,b)=>Number(terminal(a))-Number(terminal(b))||compareItemNumbers(a,b)||order(a,b);
     if(query.view==='archive')return (a,b)=>(b.archivedAt??0)-(a.archivedAt??0)||a.id.localeCompare(b.id);
     return query.groupBy==='management'?attentionOrder:order;
 }
