@@ -4,7 +4,7 @@ import type {KanbanExternalReference, KanbanPrincipal} from './configuration';
 
 export interface KanbanLaunch {
     mode?: 'automatic' | 'manual';
-    startAt: number; analysisEpoch?: string; requestedAt?: number; admittedAt?: number;
+    startAt: number; analysisEpoch?: string; analysisPreparation?: KanbanExternalReference; requestedAt?: number; admittedAt?: number;
     editing?: {persistent?: boolean; id: string; principal: KanbanPrincipal; expiresAt: number};
 }
 export interface KanbanTaskControl {
@@ -29,7 +29,7 @@ export type KanbanTaskCommand =
     | {type: 'begin-edit'; itemId: string; editId: string; leaseMs: number}
     | {type: 'end-edit'; itemId: string; editId: string}
     | {type: 'save-edit'; itemId: string; editId: string; title: string; responsibility: string; acceptance: string; planning: KanbanPlanning; launchMode?: 'automatic' | 'manual'; externalRefs?: KanbanExternalReference[]}
-    | {type: 'retry-analysis'; itemId: string; retryId: string}
+    | {type: 'retry-analysis'; itemId: string; retryId: string; preparation?: {target: KanbanExternalReference; expectedItemRevision: number}}
     | {type: 'set-launch-mode'; itemId: string; mode: 'automatic' | 'manual'}
     | {type: 'request-run'; itemId: string}
     | {type: 'admit-item'; itemId: string; trigger: 'manual' | 'automatic'}

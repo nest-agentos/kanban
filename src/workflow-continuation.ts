@@ -1,5 +1,6 @@
 import type {KanbanActor, KanbanWorkflowCommand} from './contracts';
 import type {KanbanState} from './ports';
+import {principal} from './identity';
 import {identity, requireValue} from './rules';
 import {requireCoordinator, type ApplyWorkCommand} from './workflow-plans';
 
@@ -21,6 +22,12 @@ export function continueExecution(state: KanbanState, command: Extract<KanbanWor
         && command.instruction.length <= 8000, 'INVALID_CONTINUATION_INSTRUCTION');
     requireValue(!item.blocked || item.blocked.reason === (previous.outcome === 'rejected' ? 'EXECUTION_REJECTED' : previous.code ?? 'EXECUTION_FAILED'), 'ITEM_BLOCKED');
     requireValue((item.planning?.dependencies??[]).every(id=>state.board.items.find(row=>row.id===id)?.status==='completed'||state.archiveIndex?.some(row=>row.id===id&&row.status==='completed')),'DEPENDENCIES_UNFINISHED');
+    if(command.preparation){
+        requireValue(principal(actor).kind==='human','FORBIDDEN');
+        requireValue(item.revision===command.preparation.expectedItemRevision,'RECOVERY_STALE_REFRESH');
+        requireValue(previous.outcome==='failed'&&!previous.executionSessionId&&!state.board.lifecycle,'EXECUTION_NOT_CONTINUABLE');
+        identity(command.preparation.target.system);identity(command.preparation.target.id);
+    }
     delete item.repairPending;
     delete item.blocked;
     if (item.status === 'backlog') apply({type: 'set-stage', itemId: item.id, stage: 'open'});
@@ -29,5 +36,5 @@ export function continueExecution(state: KanbanState, command: Extract<KanbanWor
         planId: previous.planId, planRevision: plan.revision, principal: previous.principal,
         definitionDigest: previous.definitionDigest, attempt: previous.attempt + 1, fence: item.owner!.token,
         preparedAt: now, outcome: 'prepared', inputs: structuredClone(previous.inputs),
-        continuation: {previousDispatchId: previous.id, ...(command.instruction ? {instruction: command.instruction} : {})}};
+        continuation: {previousDispatchId: previous.id, ...(command.instruction ? {instruction: command.instruction} : {}), ...(command.preparation?{preparation:structuredClone(command.preparation.target)}:{})}};
 }

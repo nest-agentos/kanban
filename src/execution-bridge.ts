@@ -133,14 +133,20 @@ async function releaseUnstartedSubmission(options: KanbanExecutionBridgeOptions,
 }
 async function prepareRequest(options: KanbanExecutionBridgeOptions, path: string, dispatch: KanbanDispatch, item: KanbanItem): Promise<unknown> {
     if (!dispatch.continuation) return options.executor.prepare(dispatch, item);
-    if (!options.executor.prepareContinuation) throw new KanbanError('CONTINUATION_UNSUPPORTED');
     const workflow=await options.service.workflow(options.boardId),seen=new Set<string>();
     let previous=workflow.dispatches[dispatch.continuation.previousDispatchId];
     while(previous&&!seen.has(previous.id)) {
         seen.add(previous.id);
         if(previous.itemId!==dispatch.itemId||previous.executionEpoch!==dispatch.executionEpoch)throw new KanbanError('CONTINUATION_SCOPE_MISMATCH');
         const record=await loadRecord(options,path,previous);
-        if(record)return options.executor.prepareContinuation(dispatch,item,record.request);
+        if(dispatch.continuation.preparation){
+            if(record||previous.executionSessionId||previous.outcome!=='failed')throw new KanbanError('EXECUTION_PREPARATION_ALREADY_BOUND');
+            return options.executor.prepare(dispatch,item);
+        }
+        if(record){
+            if(!options.executor.prepareContinuation)throw new KanbanError('CONTINUATION_UNSUPPORTED');
+            return options.executor.prepareContinuation(dispatch,item,record.request);
+        }
         if(previous.outcome!=='failed'||previous.executionSessionId||!previous.continuation)break;
         previous=workflow.dispatches[previous.continuation.previousDispatchId];
     }

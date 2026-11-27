@@ -12,14 +12,15 @@ export async function confirmRecordExecution(service:KanbanClient,journal:Kanban
     const record=await service.record(input.boardId,input.recordId);
     if(record.status==='draft')await input.commit({type:'review-record',recordId:input.recordId,accept:true});
     const current=await service.record(input.boardId,input.recordId);requireValue(current.kind==='decision'&&current.status==='confirmed','DECISION_NOT_CONFIRMED');
-    const request=await journal.update<KanbanRecordRunRequest|{scheduled:true}>(input.runKey,old=>{
-        if(old&&'scheduled' in old)return old;
+    const request=await journal.update<KanbanRecordRunRequest|{scheduled:true}|{manual:true}>(input.runKey,old=>{
+        if(old&&('scheduled' in old||'manual' in old))return old;
+        if(!old&&(record.manualStart||current.manualStart))return {manual:true};
         if(!old&&(record.recurrence||current.recurrence))return {scheduled:true};
         requireValue(!old||old.recordId===input.recordId&&old.operationId===input.runOperationId&&old.placement==='current-board','IDEMPOTENCY_CONFLICT');
         return old??{recordId:input.recordId,operationId:input.runOperationId,expectedRevision:current.revision,placement:'current-board'};
     });
     await input.confirmed();
-    if('scheduled' in request)return;
+    if('scheduled' in request||'manual' in request)return;
     requireValue(input.active(),'SERVICE_STOPPING');return input.run(request);
 }
 /** The domain control entry remains the only writer; callers only reconcile its visible state. */

@@ -13,5 +13,6 @@ export function recordAttentionFingerprint(record:KanbanRecordSummary,conversati
 export function conversationAttentionFingerprint(value:KanbanRecordConversation):string {
     if(value.attentionFingerprint)return value.attentionFingerprint;
     return sha256HexSync(JSON.stringify([value.id,value.boardId,value.recordId,value.sessionId,value.resourceId,value.state,value.code,value.lastActivityAt,
-        value.pendingReports?.map(report=>[report.id,report.type,report.handler])]));
+        value.pendingReports?.map(report=>[report.id,report.type,report.handler]),
+        ...(value.harnesses||value.harnessModels?[[value.harnesses,value.harnessModels]]:[])]));
 }

@@ -5,11 +5,12 @@ import type {KanbanAutomationJournal} from './automation-journal';
 import {validateRecurrence} from '../recurrence-validation';
 import {requireValue} from '../rules';
 import {safeCode} from './diagnostics';
-export interface SavedRecordConversation extends KanbanRecordConversation {binding?:unknown;submitted?:boolean;clearedAt?:number;phase:'prepared'|'submitting'}
+export interface SavedRecordConversation extends KanbanRecordConversation {binding?:unknown;harnessRecovery?:{fingerprint:string;harnesses:NonNullable<KanbanRecordConversation['harnesses']>};submitted?:boolean;clearedAt?:number;phase:'prepared'|'submitting'}
 export interface RecordConversationPort {
-    prepare(id:string,boardId:string,resources?:KanbanRecordConversation['resources'],primaryResource?:KanbanRecordConversation['primaryResource'],moduleIds?:string[],sourceSession?:KanbanRecordConversation['sourceSession']):Promise<unknown>;
+    prepare(id:string,boardId:string,resources?:KanbanRecordConversation['resources'],primaryResource?:KanbanRecordConversation['primaryResource'],moduleIds?:string[],sourceSession?:KanbanRecordConversation['sourceSession'],harnesses?:KanbanRecordConversation['harnesses'],models?:KanbanRecordConversation['harnessModels']):Promise<unknown>;
     start(binding:unknown,first:boolean,active:()=>boolean):Promise<{sessionId:string;resourceId:string}>;
     advance(conversation:SavedRecordConversation,active:()=>boolean):Promise<Partial<Pick<SavedRecordConversation,'recordId'|'state'|'code'|'pendingReports'|'purpose'>>>;
+    canReselectHarness?(code:string):boolean;
     watchKey?(conversation:SavedRecordConversation):string;
     watch(conversation:SavedRecordConversation,wake:()=>void):Promise<()=>Promise<void>>;
     verifyDraftRemoval?(conversation:SavedRecordConversation):Promise<void>;
@@ -45,10 +46,10 @@ class RecordConversations {
         try {const update=await this.options.port.advance(old,this.active);if(Object.keys(update).some(field=>JSON.stringify(old[field as keyof SavedRecordConversation])!==JSON.stringify(update[field as keyof typeof update])))await this.options.journal.update<SavedRecordConversation>(key(id),value=>({...value!,...update,lastActivityAt:Date.now()}));}
         catch(error){await this.failure(old,error,'decision.conversation.observe');}
     }
-    private async failure(saved:SavedRecordConversation,error:unknown,stage:string):Promise<void> {
+    private async failure(saved:SavedRecordConversation,error:unknown,stage:string,durationMs=0):Promise<void> {
         const code=safeCode(error,'CONVERSATION_FAILED');
         if(saved.state==='error'&&saved.code===code)return;
-        this.options.log({operationId:saved.id,boardId:saved.boardId,stage,result:'failure',code,durationMs:0});
+        this.options.log({operationId:saved.id,boardId:saved.boardId,stage,result:'failure',code,durationMs});
         if(code!=='SERVICE_STOPPING')await this.options.journal.update<SavedRecordConversation>(key(saved.id),old=>old?.clearedAt!==undefined?old:({...old!,state:'error',code,lastActivityAt:Date.now()}));
     }
     private async watch(saved:SavedRecordConversation):Promise<void> {
@@ -59,13 +60,20 @@ class RecordConversations {
         try{await opened;}catch(error){this.watches.delete(saved.id);this.watchKeys.delete(saved.id);throw error;}
     }
     startRecordConversation=(boardId:string,request:KanbanRecordConversationRequest):Promise<KanbanRecordConversation>=>this.serial(request.operationId,()=>this.start(boardId,request));
-    private async start(boardId:string,request:KanbanRecordConversationRequest):Promise<KanbanRecordConversation> {
-        const {operationId:id,moduleIds,recurrence,sourceSession}=request;
+    private async saveRequest(boardId:string,request:KanbanRecordConversationRequest):Promise<SavedRecordConversation> {
+        const {operationId:id,moduleIds,recurrence,sourceSession,manualStart}=request;
+        const harnesses=normalizedHarnesses(request.harnesses),harnessModels=normalizedModels(request.harnessModels,harnesses);
         if(sourceSession)requireValue(!!recurrence&&[sourceSession.projectId,sourceSession.profileId,sourceSession.sessionId].every(value=>typeof value==='string'&&value.length>0&&value.length<=256),'INVALID_DECISION_SOURCE_SESSION');
+        requireValue(manualStart===undefined||manualStart===true&&!recurrence,'DECISION_RUN_MODE_INVALID');
         if(recurrence!==undefined&&recurrence!==null)validateRecurrence(recurrence);
         requireValue(moduleIds===undefined||Array.isArray(moduleIds)&&moduleIds.length<=16&&moduleIds.every(id=>typeof id==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(id))&&new Set(moduleIds).size===moduleIds.length,'DECISION_MODULES_INVALID');
-        requireValue(/^[a-zA-Z0-9_-]{1,128}$/.test(id),'INVALID_OPERATION_ID');await this.options.service.read(boardId);
-        let saved=await this.options.journal.update<SavedRecordConversation>(key(id),old=>{
+        requireValue(/^[a-zA-Z0-9_-]{1,128}$/.test(id),'INVALID_OPERATION_ID');
+        const board=await this.options.service.read(boardId);
+        if(request.expectedHarnessFingerprint!==undefined){
+            const actor=await this.options.service.currentPrincipal();
+            requireValue(actor.kind==='human'&&board.members?.some(row=>row.kind===actor.kind&&row.id===actor.id&&row.roles?.includes('coordinator')),'COORDINATOR_REQUIRED');
+        }
+        return this.options.journal.update<SavedRecordConversation>(key(id),old=>{
             requireValue(old?.clearedAt===undefined,'CONVERSATION_REFERENCE_CLEARED');
             requireValue(!old||old.boardId===boardId,'IDEMPOTENCY_CONFLICT');
             const select=old&&old.resources===undefined&&!old.binding&&old.phase==='prepared'&&request.resources!==undefined;
@@ -74,20 +82,31 @@ class RecordConversations {
             requireValue(select||!old||request.moduleIds===undefined||JSON.stringify(old.moduleIds??[])===JSON.stringify(request.moduleIds),'IDEMPOTENCY_CONFLICT');
             requireValue(!old||recurrence===undefined||select&&old.recurrence===undefined||JSON.stringify(old.recurrence??null)===JSON.stringify(recurrence),'IDEMPOTENCY_CONFLICT');
             requireValue(!old||sourceSession===undefined||JSON.stringify(old.sourceSession)===JSON.stringify(sourceSession),'IDEMPOTENCY_CONFLICT');
-            const mode=recurrence===undefined?{}:{recurrence:structuredClone(recurrence)};
-            if(select)return {...old,...mode,resources:structuredClone(request.resources!),primaryResource:request.primaryResource?structuredClone(request.primaryResource):undefined,moduleIds:request.moduleIds?.slice()};
-            return old??{id,boardId,...mode,...(sourceSession?{sourceSession:structuredClone(sourceSession)}:{}),state:'preparing',phase:'prepared',createdAt:Date.now(),...(request.moduleIds?.length?{moduleIds:request.moduleIds.slice()}:{}),...(request.resources?{resources:structuredClone(request.resources)}:{}),...(request.primaryResource?{primaryResource:structuredClone(request.primaryResource)}:{})};});
+            if(request.expectedHarnessFingerprint!==undefined){
+                requireValue(harnessModels===undefined,'DECISION_HARNESS_SELECTION_INVALID');
+                return this.reselectHarness(old,request.expectedHarnessFingerprint,harnesses);
+            }
+            requireValue(!old||select||harnesses===undefined||JSON.stringify(old.harnesses??{})===JSON.stringify(harnesses),'DECISION_HARNESS_SELECTION_FROZEN');
+            requireValue(!old||select||manualStart===undefined||old.manualStart===manualStart,'IDEMPOTENCY_CONFLICT');
+            requireValue(!old||select||harnessModels===undefined||JSON.stringify(old.harnessModels??{})===JSON.stringify(harnessModels),'DECISION_HARNESS_SELECTION_FROZEN');
+            const mode={...(harnessModels?{harnessModels}:{}),...(recurrence===undefined?{}:{recurrence:structuredClone(recurrence)}),...(manualStart?{manualStart}:{})};
+            if(select)return {...old,...mode,...(harnesses?{harnesses}:{}),resources:structuredClone(request.resources!),primaryResource:request.primaryResource?structuredClone(request.primaryResource):undefined,moduleIds:request.moduleIds?.slice()};
+            return old??{id,boardId,...mode,...(harnesses?{harnesses}:{}),...(sourceSession?{sourceSession:structuredClone(sourceSession)}:{}),state:'preparing',phase:'prepared',createdAt:Date.now(),...(request.moduleIds?.length?{moduleIds:request.moduleIds.slice()}:{}),...(request.resources?{resources:structuredClone(request.resources)}:{}),...(request.primaryResource?{primaryResource:structuredClone(request.primaryResource)}:{})};});
+    }
+    private async start(boardId:string,request:KanbanRecordConversationRequest):Promise<KanbanRecordConversation> {
+        const started=Date.now(),id=request.operationId;
+        let saved=await this.saveRequest(boardId,request);
         try {
             if(!saved.binding){
-                const args: [modules?:string[],source?:KanbanRecordConversation['sourceSession']]=saved.sourceSession?[saved.moduleIds,saved.sourceSession]:saved.moduleIds?.length?[saved.moduleIds]:[];
+                const args: [modules?:string[],source?:KanbanRecordConversation['sourceSession'],harnesses?:KanbanRecordConversation['harnesses'],models?:KanbanRecordConversation['harnessModels']]=saved.harnessModels?[saved.moduleIds,saved.sourceSession,saved.harnesses,saved.harnessModels]:saved.harnesses?[saved.moduleIds,saved.sourceSession,saved.harnesses]:saved.sourceSession?[saved.moduleIds,saved.sourceSession]:saved.moduleIds?.length?[saved.moduleIds]:[];
                 const binding=await this.options.port.prepare(id,boardId,saved.resources,saved.primaryResource,...args);
                 saved=await this.options.journal.update<SavedRecordConversation>(key(id),old=>({...old!,binding:old!.binding??binding}));
             }
             requireValue(this.active(),'SERVICE_STOPPING');
             if(!saved.sessionId){const result=await this.options.port.start(saved.binding,await this.options.journal.claim(key(id)),this.active);saved=await this.options.journal.update<SavedRecordConversation>(key(id),old=>({...old!,...result,state:'clarifying',code:undefined,lastActivityAt:Date.now()}));}
             requireValue(this.active(),'SERVICE_STOPPING');await this.watch(saved);await this.advance(id);
-            return publicView((await this.options.journal.get<SavedRecordConversation>(key(id)))!);
-        }catch(error){await this.failure(saved,error,'decision.conversation.start');throw error;}
+            return this.view((await this.options.journal.get<SavedRecordConversation>(key(id)))!);
+        }catch(error){await this.failure(saved,error,'decision.conversation.start',Date.now()-started);throw error;}
     }
     removeRecordConversations=async(board:string,request:KanbanRecordDraftRemovalRequest):Promise<KanbanRecordDraftRemovalResult>=>{
         requireValue(request&&Array.isArray(request.requests)&&request.requests.length>0&&request.requests.length<=100,'INVALID_RECORD_CONTROL');
@@ -138,7 +157,24 @@ class RecordConversations {
         }
     }
     private async closeWatch(id:string):Promise<void> {const watch=this.watches.get(id);if(watch){try{await(await watch)();}finally{this.watches.delete(id);this.watchKeys.delete(id);}}}
-    recordConversations=async(boardId:string)=>{await this.options.service.read(boardId);return (await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>value.boardId===boardId&&value.clearedAt===undefined)).map(row=>publicView(row.value));};
+    private reselectHarness(saved:SavedRecordConversation|undefined,fingerprint:string,harnesses:KanbanRecordConversation['harnesses']):SavedRecordConversation {
+        requireValue(saved&&harnesses!==undefined,'DECISION_HARNESS_SELECTION_INVALID');
+        if(saved.harnessRecovery?.fingerprint===fingerprint){
+            requireValue(JSON.stringify(saved.harnessRecovery.harnesses)===JSON.stringify(harnesses),'IDEMPOTENCY_CONFLICT');
+            return saved;
+        }
+        requireValue(this.harnessSelectionEditable(saved)&&conversationAttentionFingerprint(saved)===fingerprint,'DECISION_HARNESS_SELECTION_FROZEN');
+        requireValue(harnesses.coordination===saved.harnesses?.coordination&&harnesses.execution===saved.harnesses?.execution,'DECISION_HARNESS_SELECTION_INVALID');
+        const {decision:_previous,...harnessModels}=saved.harnessModels??{};
+        return {...saved,harnesses,harnessModels,harnessRecovery:{fingerprint,harnesses},state:'preparing',code:undefined};
+    }
+    private harnessSelectionEditable(saved:SavedRecordConversation):boolean {
+        return Boolean(saved.state==='error'&&saved.code&&saved.harnesses?.decision&&!saved.binding&&saved.phase==='prepared'&&this.options.port.canReselectHarness?.(saved.code));
+    }
+    private view(saved:SavedRecordConversation):KanbanRecordConversation {
+        return {...publicView(saved),...(this.harnessSelectionEditable(saved)?{harnessSelectionEditable:true}:{})};
+    }
+    recordConversations=async(boardId:string)=>{await this.options.service.read(boardId);return (await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>value.boardId===boardId&&value.clearedAt===undefined)).map(row=>this.view(row.value));};
     scan=async()=>{
         for(const row of await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>!!value.binding&&value.clearedAt===undefined)) {
             if(!this.active())return;
@@ -151,6 +187,25 @@ class RecordConversations {
     };
     quiesce=async()=>{this.stopped=true;await Promise.allSettled([...this.pending.values()]);await Promise.allSettled([...this.watches.values()].map(async opened=>(await opened)()));await this.options.port.close();};
 }
+const harnessStages=['decision','coordination','execution'] as const;
+function normalizedModels(value:KanbanRecordConversationRequest['harnessModels'],harnesses:KanbanRecordConversationRequest['harnesses']):KanbanRecordConversationRequest['harnessModels'] {
+    if(value===undefined)return undefined;
+    requireValue(harnesses&&value&&typeof value==='object'&&!Array.isArray(value),'DECISION_HARNESS_SELECTION_INVALID');
+    const validId=(id:unknown)=>typeof id==='string'&&id.length>0&&id.length<=256&&!/[\x00-\x1f\x7f]/.test(id);
+    for(const [role,selection] of Object.entries(value)){
+        requireValue(harnessStages.some(stage=>stage===role&&harnesses[stage])&&selection&&typeof selection==='object'&&!Array.isArray(selection)
+            &&validId(selection.modelId)&&(selection.reasoningEffort===undefined||validId(selection.reasoningEffort)),'DECISION_HARNESS_SELECTION_INVALID');
+    }
+    return Object.fromEntries(harnessStages.flatMap(role=>{
+        const selection=value[role];return selection?[[role,{modelId:selection.modelId,...(selection.reasoningEffort?{reasoningEffort:selection.reasoningEffort}:{})}]]:[];
+    }));
+}
+function normalizedHarnesses(value:KanbanRecordConversationRequest['harnesses']):KanbanRecordConversationRequest['harnesses'] {
+    if(value===undefined)return undefined;
+    requireValue(value&&typeof value==='object'&&!Array.isArray(value)&&Object.entries(value).every(([role,id])=>
+        harnessStages.some(allowed=>allowed===role)&&typeof id==='string'&&id.length>0&&id.length<=128&&!/[\x00-\x1f\x7f]/.test(id)),'DECISION_HARNESS_SELECTION_INVALID');
+    return Object.fromEntries(harnessStages.flatMap(role=>value[role]===undefined?[]:[[role,value[role]]]));
+}
 function publicView(value:SavedRecordConversation):KanbanRecordConversation {
-    const {binding:_binding,submitted:_submitted,phase:_phase,clearedAt:_clearedAt,...view}=value;return {...view,attentionFingerprint:conversationAttentionFingerprint({...value,attentionFingerprint:undefined}),scopeSelectionRequired:!value.resources&&!value.binding&&value.phase==='prepared'};
+    const {binding:_binding,harnessRecovery:_harnessRecovery,submitted:_submitted,phase:_phase,clearedAt:_clearedAt,...view}=value;return {...view,attentionFingerprint:conversationAttentionFingerprint({...value,attentionFingerprint:undefined}),scopeSelectionRequired:!value.resources&&!value.binding&&value.phase==='prepared'};
 }

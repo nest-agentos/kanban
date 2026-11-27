@@ -2,7 +2,12 @@ import type {KanbanRecurrence} from './recurrence';
 import type {KanbanExternalReference} from './configuration';
 export interface KanbanDecisionModule {id:string;version:string;label:string;description?:string}
 export interface KanbanDecisionSourceSession {projectId:string;profileId:string;sessionId:string}
-export interface KanbanRecordConversationRequest {operationId:string;resources?:KanbanExternalReference[];primaryResource?:KanbanExternalReference;moduleIds?:string[];recurrence?:KanbanRecurrence|null;sourceSession?:KanbanDecisionSourceSession}
+export type KanbanHarnessStage='decision'|'coordination'|'execution';
+export type KanbanStageHarnesses=Partial<Record<KanbanHarnessStage,string>>;
+export interface KanbanHarnessModelSelection {modelId:string;reasoningEffort?:string}
+export type KanbanStageHarnessModels=Partial<Record<KanbanHarnessStage,KanbanHarnessModelSelection>>;
+export interface KanbanHarnessModel {id:string;label:string;reasoningEfforts:{id:string;label:string}[]}
+export interface KanbanRecordConversationRequest {operationId:string;manualStart?:true;expectedHarnessFingerprint?:string;harnesses?:KanbanStageHarnesses;harnessModels?:KanbanStageHarnessModels;resources?:KanbanExternalReference[];primaryResource?:KanbanExternalReference;moduleIds?:string[];recurrence?:KanbanRecurrence|null;sourceSession?:KanbanDecisionSourceSession}
 export interface KanbanRecordConversation {
     id:string;boardId:string;sessionId?:string;resourceId?:string;recordId?:string;
     attentionFingerprint?:string;
@@ -10,8 +15,12 @@ export interface KanbanRecordConversation {
     unavailable?:{kind:'project'|'session';code:string;cleanupAllowed:boolean};
     purpose?:'decision'|'coordination';title?:string;scopeSelectionRequired?:boolean;pendingReports?:Array<{id:string;type:'error'|'clarification';handler?:'self'|'parent'}>;
     moduleIds?:string[];
+    harnesses?:KanbanStageHarnesses;
+    harnessModels?:KanbanStageHarnessModels;
+    harnessSelectionEditable?:boolean;
     sourceSession?:KanbanDecisionSourceSession;
     sourceResourceId?:string;
+    manualStart?:true;
     recurrence?:KanbanRecurrence|null;
     state:'preparing'|'clarifying'|'draft'|'confirmed'|'blocked'|'cancelling'|'cancelled'|'error';code?:string;createdAt:number;lastActivityAt?:number;resources?:KanbanExternalReference[];primaryResource?:KanbanExternalReference;
 }
