@@ -11,11 +11,12 @@ export function validateRecurrence(value:KanbanRecurrence):void {
     requireValue(value.trigger==='fixed'||value.maxConcurrency===1,'RECURRENCE_CONCURRENCY_INVALID');
     if(value.manualChecklist!==undefined)validateManualChecklist(value.manualChecklist);
     const cadence=value.cadence;
-    requireValue(cadence&&['interval','calendar'].includes(cadence.kind),'RECURRENCE_CADENCE_INVALID');
+    requireValue(cadence&&['interval','calendar','monthly'].includes(cadence.kind),'RECURRENCE_CADENCE_INVALID');
     if(cadence.kind==='interval')requireValue(Number.isSafeInteger(cadence.milliseconds)&&cadence.milliseconds>=60_000,'RECURRENCE_INTERVAL_INVALID');
     else {
         requireValue(Number.isInteger(cadence.hour)&&cadence.hour>=0&&cadence.hour<24&&Number.isInteger(cadence.minute)&&cadence.minute>=0&&cadence.minute<60,'RECURRENCE_TIME_INVALID');
-        requireValue(Array.isArray(cadence.weekdays)&&cadence.weekdays.length>0&&cadence.weekdays.length<=7&&new Set(cadence.weekdays).size===cadence.weekdays.length&&cadence.weekdays.every(day=>Number.isInteger(day)&&day>=0&&day<=6),'RECURRENCE_WEEKDAYS_INVALID');
+        if(cadence.kind==='monthly')requireValue(Number.isInteger(cadence.dayOfMonth)&&cadence.dayOfMonth>=1&&cadence.dayOfMonth<=31,'RECURRENCE_MONTH_DAY_INVALID');
+        else requireValue(Array.isArray(cadence.weekdays)&&cadence.weekdays.length>0&&cadence.weekdays.length<=7&&new Set(cadence.weekdays).size===cadence.weekdays.length&&cadence.weekdays.every(day=>Number.isInteger(day)&&day>=0&&day<=6),'RECURRENCE_WEEKDAYS_INVALID');
     }
 }
 

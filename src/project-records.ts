@@ -150,6 +150,8 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
     requireValue(Number.isSafeInteger(limit) && limit > 0 && limit <= 200, 'INVALID_LIMIT');
     if (query.kind) requireValue(['log', 'decision'].includes(query.kind), 'INVALID_RECORD_KIND');
     requireValue(query.recurring === undefined || typeof query.recurring === 'boolean', 'INVALID_RECORD_QUERY');
+    requireValue(query.search === undefined || typeof query.search === 'string' && query.search.length <= 256, 'INVALID_RECORD_QUERY');
+    const search = query.search?.trim().toLowerCase();
     if (query.itemId !== undefined) identity(query.itemId);
     if (query.resource !== undefined) validateRecordReferences([query.resource]);
     validateRecordReferences(query.resources);
@@ -166,7 +168,8 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
         && (query.recurring === undefined || !!record.recurrence === query.recurring)
         && (!query.resource || record.externalRefs?.some(ref=>ref.system===query.resource!.system&&ref.id===query.resource!.id))
         && (!query.resources?.length || record.externalRefs?.some(ref => query.resources!.some(project=>ref.system===project.system&&ref.id===project.id)))
-        && (!query.itemId || record.itemIds.includes(query.itemId)) && (!query.status || query.status === record.status))
+        && (!query.itemId || record.itemIds.includes(query.itemId)) && (!query.status || query.status === record.status)
+        && (!search || `${record.title} ${record.id}`.toLowerCase().includes(search)))
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
     const items = matched.slice(offset, offset + limit);
     return {revision: state.board.revision, total: matched.length, items, ...(offset + limit < matched.length

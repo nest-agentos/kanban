@@ -5,7 +5,7 @@ export interface KanbanRecurrence {
     state:'active'|'paused'|'stopped';
     firstAt:number;
     timeZone:string;
-    cadence:{kind:'interval';milliseconds:number}|{kind:'calendar';hour:number;minute:number;weekdays:number[]};
+    cadence:{kind:'interval';milliseconds:number}|{kind:'calendar';hour:number;minute:number;weekdays:number[]}|{kind:'monthly';hour:number;minute:number;dayOfMonth:number};
     trigger:'after-settlement'|'fixed';
     maxConcurrency:number;
     manualChecklist?:KanbanManualChild[];
