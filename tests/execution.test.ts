@@ -4,12 +4,12 @@ import {createKanbanModule, SeqKanbanStore, type KanbanCommand, type KanbanModul
 import {createKanbanExecutionBridge, type KanbanExecutionPort} from '../src/execution';
 const closes: Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0).reverse()) await close();});
-async function fixture(autoAccept=false) {
+async function fixture(autoAccept=false,managerKind:'human'|'service'='service') {
     const backend=new MemoryBackend(),{manager}=await createVFS({rootBackend:backend});closes.push(()=>manager.dispose());
     const fs=await manager.openFileSystem('/'),store=await SeqKanbanStore.open(fs), log=vi.fn();
-    const api=(id:string)=>createKanbanModule({store,actor:{kind:'service',id},authorize:async()=>{},log,now:()=>Date.now()});
+    const api=(id:string)=>createKanbanModule({store,actor:{kind:id==='manager'?managerKind:'service',id},authorize:async()=>{},log,now:()=>Date.now()});
     const service=api('manager'),worker=api('worker');let serial=0;
-    await service.create({id:'b',title:'Work',scope:{kind:'system'},members:[{kind:'service',id:'manager',responsibility:'Manage',roles:['coordinator','reviewer']},{kind:'service',id:'worker',responsibility:'Build',roles:['worker']}],policy:{requireEstimate:false,review:autoAccept?'assignee':'independent'}});
+    await service.create({id:'b',title:'Work',scope:{kind:'system'},members:[{kind:managerKind,id:'manager',responsibility:'Manage',roles:['coordinator','reviewer']},{kind:'service',id:'worker',responsibility:'Build',roles:['worker']}],policy:{requireEstimate:false,review:autoAccept?'assignee':'independent'}});
     const run=async(command:KanbanCommand,actor:KanbanModuleHandle=service)=>actor.execute('b',{operationId:`op-${++serial}`,expectedRevision:(await actor.read('b')).revision,command});
     await run({type:'create-item',item:{id:'management-root',taskType:'coordination',title:'Manage work',responsibility:'Coordinate',acceptance:'All children accepted'}});
     await run({type:'publish-plan',plan:{schema:'kanban.plan/1',rootItemId:'management-root',id:'p',revision:1,sealed:true,items:['first','second'].map((id,i)=>({id,title:id,responsibility:'Work',acceptance:'Done',assignee:{kind:'service',id:'worker'},dependsOn:i?['first']:[]}))}});
@@ -186,4 +186,26 @@ it('recovers the original frozen Session request after a continuation fails befo
  expect(f.executor.prepareContinuation).toHaveBeenLastCalledWith(expect.objectContaining({id:'recovered'}),expect.anything(),{dispatchId:'d'});
  expect(f.executor.start).toHaveBeenCalledTimes(2);expect((await f.service.workflow('b')).dispatches.recovered.attempt).toBe(3);
  expect((await f.service.workflow('b')).dispatches['failed-preparation'].outcome).toBe('failed');
+});
+
+it.each([false,true])('reprepares only a failed attempt without a prepared request (bound=%s)',async bound=>{
+    const f=await fixture(false,'human');await f.prepare();
+    if(bound)vi.mocked(f.executor.start).mockResolvedValueOnce({outcome:'failed',code:'PROFILE_UNAVAILABLE'});
+    else vi.mocked(f.executor.prepare).mockRejectedValueOnce(Object.assign(Error('Private configuration'),{code:'PROFILE_UNAVAILABLE'}));
+    const first=await f.bridge();await first.scan();await first.quiesce();
+    const {item}=await f.service.item('b','first'),target={system:'host-target',id:'replacement'};
+    const next={type:'continue-execution' as const,previousDispatchId:'d',dispatchId:'replacement',preparation:{target,expectedItemRevision:item.revision}};
+    await expect(f.run({...next,preparation:{target,expectedItemRevision:item.revision-1}})).rejects.toMatchObject({code:'RECOVERY_STALE_REFRESH'});
+    await f.run(next);await (await f.bridge()).scan();
+    const {dispatches}=await f.service.workflow('b');
+    expect(dispatches.d).toMatchObject({outcome:'failed',code:'PROFILE_UNAVAILABLE'});
+    if(bound){
+        expect(dispatches.replacement).toMatchObject({outcome:'failed',code:'EXECUTION_PREPARATION_ALREADY_BOUND'});
+        expect(f.executor.prepare).toHaveBeenCalledTimes(1);
+    }else {
+        expect(dispatches.replacement).toMatchObject({outcome:'running',continuation:{preparation:target}});
+        expect(f.executor.prepare).toHaveBeenLastCalledWith(expect.objectContaining({id:'replacement',continuation:{previousDispatchId:'d',preparation:target}}),expect.anything());
+    }
+    expect(f.executor.start).toHaveBeenCalledOnce();
+    expect(JSON.stringify(f.log.mock.calls)).not.toContain('Private configuration');
 });

@@ -104,10 +104,11 @@ export function applyRecord(state: KanbanState, command: RecordCommand, actor: K
 }
 function append(state: KanbanState, command: Extract<RecordCommand, {type: 'append-record'}>, actor: KanbanActor, now: number, forceDraft: boolean): void {
     validateSources(command.record.sources);
-    const {id, kind, title, content, rationale, itemIds, sources, supersedes, coordination, externalRefs,dependsOn,discussionSessionId,completion = command.record.completion ?? (command.record.kind === 'decision' ? 'automatic' : undefined),verificationLevel,deliveryMode,priority,recurrence} = command.record;
+    const {id, kind, title, content, rationale, itemIds, sources, supersedes, coordination, externalRefs,dependsOn,discussionSessionId,completion = command.record.completion ?? (command.record.kind === 'decision' ? 'automatic' : undefined),verificationLevel,deliveryMode,priority,recurrence,manualStart} = command.record;
     if(recurrence){requireValue(kind==='decision','DECISION_REQUIRED');validateRecurrence(recurrence);}
     validateDecisionPriority(priority);requireValue(priority===undefined||kind==='decision','INVALID_RECORD_PRIORITY');
-    const input = structuredClone({id, kind, title, content, rationale, itemIds, sources: sources.map(source => ({sessionId: source.sessionId, messageId: source.messageId, revision: source.revision, role: source.role})), supersedes, ...(recurrence?{recurrence}:{}), ...(dependsOn?{dependsOn}:{}), ...(discussionSessionId ? {discussionSessionId} : {}), ...(coordination ? {coordination}: {}), ...(externalRefs ? {externalRefs} : {}),...(completion?{completion}:{}), ...(verificationLevel?{verificationLevel}:{}), ...(deliveryMode?{deliveryMode}:{}),...(priority!==undefined?{priority}:{})}); identity(input.id); text(input.title); text(input.content);
+    requireValue(manualStart===undefined||manualStart===true&&kind==='decision'&&!recurrence,'DECISION_RUN_MODE_INVALID');
+    const input = structuredClone({...(manualStart?{manualStart}:{}),id, kind, title, content, rationale, itemIds, sources: sources.map(source => ({sessionId: source.sessionId, messageId: source.messageId, revision: source.revision, role: source.role})), supersedes, ...(recurrence?{recurrence}:{}), ...(dependsOn?{dependsOn}:{}), ...(discussionSessionId ? {discussionSessionId} : {}), ...(coordination ? {coordination}: {}), ...(externalRefs ? {externalRefs} : {}),...(completion?{completion}:{}), ...(verificationLevel?{verificationLevel}:{}), ...(deliveryMode?{deliveryMode}:{}),...(priority!==undefined?{priority}:{})}); identity(input.id); text(input.title); text(input.content);
     requireValue(completion===undefined||kind==='decision'&&['manual','automatic'].includes(completion),'INVALID_COMPLETION_POLICY');
     if(completion)input.completion=completion;
     if(discussionSessionId!==undefined)identity(discussionSessionId);
@@ -177,7 +178,7 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
 }
 
 export function recordFingerprint(record: import('./contracts').KanbanRecordInput): string {
-    return sha256HexSync(JSON.stringify({...(record.recurrence?{recurrence:record.recurrence}:{}),...(record.dependsOn?{dependsOn:record.dependsOn}:{}),...(record.priority!==undefined?{priority:record.priority}:{}),kind: record.kind, title: record.title, content: record.content, rationale: record.rationale ?? null, verificationLevel: record.verificationLevel ?? null, deliveryMode: record.deliveryMode ?? null,
+    return sha256HexSync(JSON.stringify({...(record.manualStart?{manualStart:true}:{}),...(record.recurrence?{recurrence:record.recurrence}:{}),...(record.dependsOn?{dependsOn:record.dependsOn}:{}),...(record.priority!==undefined?{priority:record.priority}:{}),kind: record.kind, title: record.title, content: record.content, rationale: record.rationale ?? null, verificationLevel: record.verificationLevel ?? null, deliveryMode: record.deliveryMode ?? null,
         itemIds: [...record.itemIds].sort(), sources: record.sources.map(source => JSON.stringify([source.sessionId, source.messageId, source.role])).sort(), ...(record.coordination?{coordination:record.coordination}: {}), ...(record.externalRefs ? {externalRefs: record.externalRefs} : {})}));
 }
 

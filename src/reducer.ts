@@ -95,8 +95,14 @@ export function reduce(state: KanbanState, command: KanbanCommand, actor: Kanban
     if (recordEvent) append(state, actor, operationId, now, command.type, command.type === 'restart-item' ? command.replacementId : 'itemId' in command ? command.itemId : command.type === 'create-item' ? command.item.id ?? state.board.items.at(-1)?.id : 'dispatchId' in command ? state.workflow?.dispatches[command.dispatchId]?.itemId : undefined,
         {...eventData(command,state),...(manualIds?{itemIds:manualIds}:{}),...(cleanupIds?{itemIds:cleanupIds,reason:'manual-cleanup'}:{})},
         command.type === 'message' ? command.recipientSessionIds : undefined);
+    if(recordEvent&&command.type==='save-record-edit')appendRequirementChangeNotes(state,command,actor,operationId,now);
     scan(state, actor, operationId, now);
     return state;
+}
+function appendRequirementChangeNotes(state:KanbanState,command:Extract<KanbanCommand,{type:'save-record-edit'}>,actor:KanbanActor,operationId:string,now:number):void {
+    const note=command.changeNote,recordRevision=command.recordRevision+1;
+    for(const item of command.items)
+        append(state,actor,operationId,now,'message',item.id,{message:note?.summary??'',recordId:command.recordId,requirementChange:{revision:recordRevision,...(note?.source?{source:note.source}:{})}},[]);
 }
 function createItem(state: KanbanState, command: Extract<KanbanCommand, { type: 'create-item' }>, actor: KanbanActor, now: number, token: string, checklist = false): void {
     const {id: requestedId, title, responsibility, acceptance, eligibleAgentIds, eligiblePrincipals, externalRefs,purpose,taskType} = command.item;

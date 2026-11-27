@@ -28,6 +28,13 @@ export function applyTaskCommand(state: KanbanState, command: KanbanTaskCommand,
     else if (['begin-edit', 'end-edit', 'save-edit'].includes(command.type)) edit(state, item, command, actor, now);
     else if(command.type==='retry-analysis') {
         identity(command.retryId);requireValue(item.analysis?.state!=='clarification','ANALYSIS_CLARIFICATION_PENDING');requireValue(item.analysis?.state==='failed'&&!item.owner,'ANALYSIS_NOT_RETRYABLE');
+        if(command.preparation){
+            requireCoordinator(state,actor);requireValue(principal(actor).kind==='human','FORBIDDEN');
+            requireValue(item.revision===command.preparation.expectedItemRevision,'RECOVERY_STALE_REFRESH');
+            requireValue(!state.board.executionControl?.paused&&!state.board.lifecycle,'BOARD_EXECUTION_PAUSED');
+            identity(command.preparation.target.system);identity(command.preparation.target.id);
+            item.launch.analysisPreparation=structuredClone(command.preparation.target);
+        }
         item.launch.analysisEpoch=command.retryId;delete item.analysis;
     }
     else if (command.type === 'set-launch-mode') {assertDefinitionEditable(item, now); setMode(item, command.mode);}

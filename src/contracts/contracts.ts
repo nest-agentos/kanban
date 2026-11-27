@@ -62,7 +62,7 @@ export interface KanbanEvent {
     taskType?:import('./task-type').KanbanTaskType;
     sequence: number; boardId: string; itemId?: string; operationId: string; at: number;
     kind: string; actor: KanbanActor; recipients: string[];
-    data: { status?: KanbanItem['status']; reference?: KanbanExternalReference; code?: string; itemTitle?: string; dispatchId?: string; readyItemIds?: string[]; planId?: string; recordId?: string; recordIds?: string[]; verificationId?: string; itemIds?: string[]; planning?: KanbanPlanning; message?: string; reason?: string; resultRef?: string; estimate?: KanbanEstimate; workUnits?: number };
+    data: { status?: KanbanItem['status']; reference?: KanbanExternalReference; code?: string; itemTitle?: string; dispatchId?: string; readyItemIds?: string[]; planId?: string; recordId?: string; recordIds?: string[]; verificationId?: string; itemIds?: string[]; planning?: KanbanPlanning; message?: string; requirementChange?:{revision:number;source?:{sessionId:string;messageId:string}}; reason?: string; resultRef?: string; estimate?: KanbanEstimate; workUnits?: number };
 }
 export type KanbanCommand = import('./deferred-verification').KanbanVerificationCommand | import('./task-restart').RepairDependencyCommand | import('./task-restart').KanbanRestartCommand | import('./record-revision').KanbanRecordRevisionCommand | import('./task-state').KanbanTaskCommand | import('./workflow').KanbanWorkflowCommand
     | {type: 'restart-item'; itemId: string; replacementId: string}

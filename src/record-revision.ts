@@ -27,8 +27,17 @@ export function applyRecordRevision(state:KanbanState,command:KanbanRecordRevisi
         }else {const updated=command.items.find(entry=>entry.id===item.id)!;applyTaskCommand(state,{type:'save-edit',itemId:item.id,editId:command.editId,title:updated.title,responsibility:updated.responsibility,acceptance:updated.acceptance,planning:item.planning!},actor,now);}
     }
     if(command.type==='save-record-edit') {
+        validateChangeNote(command.changeNote);
         text(command.title);text(command.content);text(command.rationale);
         Object.assign(record,{title:command.title,content:command.content,rationale:command.rationale,revision:record.revision+1,updatedAt:now});
+    }
+}
+function validateChangeNote(note:Extract<KanbanRecordRevisionCommand,{type:'save-record-edit'}>['changeNote']):void {
+    if(note===undefined)return;
+    requireValue(note&&typeof note.summary==='string'&&note.summary.trim().length>0&&note.summary.length<=1200,'INVALID_CHANGE_SUMMARY');
+    if(note.source){
+        requireValue(typeof note.source.sessionId==='string'&&note.source.sessionId.length>0&&note.source.sessionId.length<=1024,'INVALID_CHANGE_SUMMARY');
+        identity(note.source.messageId);
     }
 }
 function related(state:KanbanState,roots:string[],id:string):boolean {

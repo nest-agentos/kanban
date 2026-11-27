@@ -13,7 +13,7 @@ export interface KanbanWorkPlan {
 export interface KanbanPublishedPlan extends Omit<KanbanWorkPlan, 'items'> {itemIds: string[]; definitions: Record<string, {digest: string; inputs: KanbanWorkDefinition['inputs']; outputs: string[]}>}
 export interface KanbanDispatch {
     executionEpoch?:string;
-    continuation?: {previousDispatchId: string; instruction?: string};
+    continuation?: {previousDispatchId: string; instruction?: string; preparation?: KanbanExternalReference};
     controlCapabilities?: {pause:'boundary'|'none';resume:boolean};
     executionSessionId?: string;
     id: string; itemId: string; itemRevision: number; planId: string; planRevision: number;
@@ -24,7 +24,7 @@ export interface KanbanDispatch {
 export interface KanbanWorkflowState {plans: Record<string, KanbanPublishedPlan>; dispatches: Record<string, KanbanDispatch>; ready: string[]; completedPlans: string[]}
 export type KanbanWorkflowCommand =
     | {type:'waive-operations';itemId:string;dispatchId:string;expectedItemRevision:number;waiver:Omit<import('./operation-waiver').KanbanOperationWaiver,'actor'|'at'|'dispatchId'>}
-    | {type: 'continue-execution'; previousDispatchId: string; dispatchId: string; instruction?: string}
+    | {type: 'continue-execution'; previousDispatchId: string; dispatchId: string; instruction?: string; preparation?: {target: KanbanExternalReference; expectedItemRevision: number}}
     | {type: 'publish-plan'; plan: KanbanWorkPlan}
     | {type: 'prepare-dispatch'; itemId: string; dispatchId: string; trigger?: 'manual' | 'automatic'; estimate?: KanbanEstimate}
     | {type: 'observe-execution'; dispatchId: string; fence: string; outcome: 'running' | 'unknown' | 'succeeded' | 'failed' | 'cancelled'; outputs?: KanbanArtifactRef[]; code?: string; executionSessionId?: string; controlCapabilities?: {pause:'boundary'|'none';resume:boolean}}

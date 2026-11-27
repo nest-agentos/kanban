@@ -38,7 +38,7 @@ async function taskSections(service:KanbanClient,board:KanbanTaskSnapshot['board
         read('operations',service.itemOperations&&(()=>service.itemOperations!(boardId,itemId))),
         read('planning',coordination&&service.planningSession?()=>service.planningSession!(boardId,itemId):undefined),
         read('execution',!coordination&&service.executionSession?()=>service.executionSession!(boardId,itemId):undefined),
-        read('recovery',!coordination&&!archive&&item.deletedAt===undefined&&['error','unknown'].includes(phase)&&service.taskRecovery?()=>service.taskRecovery!(boardId,itemId):undefined),
+        read('recovery',!archive&&item.deletedAt===undefined&&(coordination?item.analysis?.state==='failed':['error','unknown'].includes(phase))&&service.taskRecovery?()=>service.taskRecovery!(boardId,itemId):undefined),
         read('children',kanbanChildWorkType(board,item)?()=>service.queryActivity?.(boardId,query)??service.query(boardId,query):undefined),
         read('resources.associations',group&&service.workResources?()=>service.workResources!(boardId,itemId,{inspect:false}):undefined),
         read('successors',item.status==='cancelled'?()=>service.query(boardId,{view:'all',restartedFrom:itemId,limit:50}):undefined),

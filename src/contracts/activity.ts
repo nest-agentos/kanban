@@ -72,6 +72,7 @@ export interface KanbanClient extends KanbanService {
     decisionSnapshot?(boardId:string,query?:import('./decision-page').KanbanDecisionQuery):Promise<import('./decision-page').KanbanDecisionSnapshot>;
     recordConversations?(boardId:string):Promise<import('./record-conversation').KanbanRecordConversation[]>;
     recordDelivery?(boardId:string,itemId:string):Promise<import('./verification').KanbanRecordDelivery|undefined>;
+    decisionHarnessModels?(boardId:string,projectId:string,profileId:string):Promise<import('./record-conversation').KanbanHarnessModel[]>;
     decisionModules?(): Promise<import('./record-conversation').KanbanDecisionModule[]>;
     recordResources?(): Promise<import('./record-execution').KanbanRecordResource[]>;
     runRecord?(boardId: string, request: import('./record-execution').KanbanRecordRunRequest): Promise<import('./record-execution').KanbanRecordExecution>;

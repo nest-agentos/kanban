@@ -43,7 +43,7 @@ export {projectKanbanTask,taskStartAt,taskDue,taskEditing,TASK_START_DELAY_MS} f
 export {kanbanVerificationOptions, kanbanVerificationMode} from './verification';
 export type {KanbanVerificationMode, KanbanVerificationOptions} from './verification';
 
-export type {KanbanDecisionModule,KanbanRecordConversation,KanbanRecordConversationRequest, KanbanDecisionSourceSession,KanbanRecordConversationControl} from './record-conversation';
+export type {KanbanDecisionModule,KanbanRecordConversation,KanbanRecordConversationRequest,KanbanStageHarnesses, KanbanStageHarnessModels, KanbanHarnessStage, KanbanHarnessModelSelection, KanbanHarnessModel, KanbanDecisionSourceSession,KanbanRecordConversationControl} from './record-conversation';
 
 export type {KanbanTaskRecovery,KanbanTaskRecoveryRequest,KanbanTaskRecoveryResult,KanbanReportUsage,KanbanRecoveryReceipt,KanbanTaskConfigurationStatus} from './recovery';
 
