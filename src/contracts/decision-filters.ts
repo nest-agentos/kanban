@@ -26,15 +26,14 @@ export function decisionRows(records:KanbanRecordSummary[],conversations:KanbanR
 
 function normalizedTitle(value:string):string {return value.normalize('NFKC').trim().toLowerCase();}
 
-export function decisionPageFilter(rows:KanbanDecisionRow[],query:KanbanDecisionQuery,includeCompletedByDefault=true) {
+export function decisionPageFilter(rows:KanbanDecisionRow[],query:KanbanDecisionQuery) {
     const search=normalizedTitle(query.search??'');
     if(search)rows=rows.filter(row=>normalizedTitle(row.value.title??'').includes(search));
     const attention=new Set(rows.filter(row=>decisionRowPriority(row)===0));
     const states=new Set(query.states);
     const byState=rows.filter(row=>{
         const state=decisionRowState(row).state;
-        if(states.size)return states.has(state)||(states.has('attention')&&attention.has(row));
-        return state!=='completed'||includeCompletedByDefault||query.archived||(query.includeArchived&&row.kind==='record'&&row.value.archivedAt!==undefined);
+        return !states.size||states.has(state)||(states.has('attention')&&attention.has(row));
     });
     const needsAttention=byState.filter(row=>attention.has(row));
     return {attentionTotal:needsAttention.length,visible:query.attentionOnly?needsAttention:byState};
