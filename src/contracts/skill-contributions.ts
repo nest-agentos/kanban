@@ -9,6 +9,7 @@ export interface KanbanSkillContribution {
     stages: readonly string[];
     permission: string;
     resources?: readonly KanbanSkillResource[] | 'dynamic';
+    dynamicPath?: string;
     source?: KanbanSkillSource;
     frontmatter?: Record<string, unknown>;
 }
@@ -36,6 +37,7 @@ export interface KanbanSkillProjection {
     serverId: string;
     uri: string;
     resources?: KanbanSkillResource[] | 'dynamic';
+    dynamicPath?: string;
     source?: KanbanSkillSource;
     frontmatter?: Record<string, unknown>;
 }
@@ -48,12 +50,13 @@ export function projectKanbanSkills(contributions: readonly KanbanSkillContribut
         if (!skill.moduleId || !skill.moduleVersion || !skill.serverId || !skill.uri || !skill.permission) throw new Error('SKILL_CONTRIBUTION_INVALID');
         if (!skill.stages.includes(scope.stage) || !scope.permissions.includes(skill.permission)) continue;
         if (!scope.modules.some(ref => ref.system === 'nestos-decision-module' && ref.id === skill.moduleId && ref.revision === skill.moduleVersion)) continue;
-        if (skill.resources) validateSource(skill,scope);
+        if (skill.resources||skill.dynamicPath!==undefined) validateSource(skill,scope);
         const identity = JSON.stringify([skill.serverId, skill.uri]);
         if (identities.has(identity)) throw new Error('SKILL_IDENTITY_CONFLICT');
         identities.add(identity);
         result.push({moduleId: skill.moduleId, moduleVersion: skill.moduleVersion, serverId: skill.serverId, uri: skill.uri,
-            ...(skill.resources?{resources:skill.resources==='dynamic'?'dynamic':skill.resources.map(resource=>({...resource})),source:{...skill.source!},frontmatter:structuredClone(skill.frontmatter!)}:{})});
+            ...(skill.resources?{resources:skill.resources==='dynamic'?'dynamic':skill.resources.map(resource=>({...resource})),source:{...skill.source!},frontmatter:structuredClone(skill.frontmatter!)}:{}),
+            ...(skill.dynamicPath===undefined?{}:{dynamicPath:skill.dynamicPath})});
     }
     return result;
 }
@@ -63,6 +66,7 @@ function validateSource(skill:KanbanSkillContribution,scope:KanbanSkillScope):vo
     const id=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
     if(!source||!id.test(source.projectId)||source.projectId!==scope.projectId||!id.test(source.mountId)||!Number.isSafeInteger(source.revision)||source.revision<1
         ||!meta||typeof meta.name!=='string'||!meta.name||typeof meta.description!=='string'||!meta.description||!validJson(meta,new Set())) throw new Error('SKILL_SOURCE_INVALID');
+    if(skill.dynamicPath!==undefined&&(skill.resources!=='dynamic'||!validResourcePath(skill.dynamicPath)))throw new Error('SKILL_SOURCE_INVALID');
     if(skill.resources==='dynamic')validateSkillUri(skill.uri);else validateResources(skill.uri,skill.resources!);
     const url=new URL(skill.uri),parts=url.pathname.split('/').filter(Boolean);
     if(meta.name!==(parts.length>1?parts[parts.length-2]:url.hostname)) throw new Error('SKILL_SOURCE_INVALID');
@@ -71,6 +75,11 @@ function validateSource(skill:KanbanSkillContribution,scope:KanbanSkillScope):vo
 function validateSkillUri(value:string):void {
     try {const uri=new URL(value);if(uri.href!==value||uri.search||uri.hash||!uri.pathname.endsWith('/SKILL.md'))throw 0;}
     catch {throw new Error('SKILL_MANIFEST_INVALID');}
+}
+
+function validResourcePath(path:string):boolean {
+    return typeof path==='string'&&path.length<=4096&&!path.includes('\\')&&!path.includes('\0')
+        &&path.split('/').every(part=>part!==''&&part!=='.'&&part!=='..');
 }
 
 function validJson(value:unknown,seen:Set<object>):boolean {
@@ -91,8 +100,7 @@ function validateResources(skillUri:string, resources:readonly KanbanSkillResour
         try {uri=new URL(resource.uri);} catch {throw new Error('SKILL_MANIFEST_INVALID');}
         if(uri.href!==resource.uri||uri.search||uri.hash||!resource.uri.startsWith(root.href)||seen.has(resource.uri)
             ||!/^sha256:[a-f0-9]{64}$/.test(resource.digest)||!Number.isSafeInteger(resource.size)||resource.size<0
-            ||typeof resource.path!=='string'||resource.path.length>4096||resource.path.includes('\\')||resource.path.includes('\0')
-            ||resource.path.split('/').some(part=>!part||part==='.'||part==='..')) throw new Error('SKILL_MANIFEST_INVALID');
+            ||!validResourcePath(resource.path)) throw new Error('SKILL_MANIFEST_INVALID');
         seen.add(resource.uri);
     }
     if(!seen.has(skillUri)) throw new Error('SKILL_MANIFEST_INVALID');
