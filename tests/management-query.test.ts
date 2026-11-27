@@ -58,6 +58,17 @@ it('keeps closed and archive views flat instead of promoting a completed child i
  expect(closed.items.map(row=>row.id)).toEqual(['child-9']);expect(closed.groups).toBeUndefined();
 });
 
+it('keeps a closed plan active while its delivery is pending and preserves the completed child',()=>{
+ const f=fixture();
+ f.manager.status='completed';
+ const delivery=new Map([['manager',{phase:'waiting-dependency' as const,reason:'DELIVERY_WAITING_FOR_TARGET'}]]);
+ const active=queryItems(f.state,{view:'in-progress',phase:'waiting-dependency'},undefined,2,delivery);
+ expect(active.items).toMatchObject([{id:'manager',task:{phase:'waiting-dependency',cleanupAllowed:false,reason:'DELIVERY_WAITING_FOR_TARGET'}}]);
+ expect(queryItems(f.state,{view:'closed'},undefined,2,delivery).items.map(row=>row.id)).toEqual(['child-9']);
+ expect(queryItems(f.state,{view:'closed'},undefined,2).items.map(row=>row.id)).toContain('manager');
+ expect(f.manager.status).toBe('completed');
+});
+
 it('sorts numbered children numerically before paging and keeps unnumbered children at the end',()=>{
     const f=fixture();
     f.state.board.items=[f.manager,{...f.children[0],number:2},{...f.children[1],number:12},f.children[2],

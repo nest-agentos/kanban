@@ -34,6 +34,8 @@ export interface KanbanStoredEntity {
     value?: import('./contracts').KanbanItem | import('./contracts').KanbanProjectRecord;
 }
 export interface KanbanModuleOptions {
+    /** Project outstanding host delivery for coordination plans that have already settled. */
+    projectClosedGroups?(boardId:string,items:readonly import('./contracts').KanbanItemSummary[]):Promise<ReadonlyMap<string,Pick<import('./contracts').KanbanTaskProjection,'phase'|'reason'>>>;
     /** Select definition references for a fresh successor; never retain execution resources by default. */
     restartReferences?(references: readonly import('./contracts').KanbanExternalReference[]): import('./contracts').KanbanExternalReference[];
     /** Host supplies metadata within the authorized user's/project's session scope. */

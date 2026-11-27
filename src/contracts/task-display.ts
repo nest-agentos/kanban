@@ -3,10 +3,10 @@ import {kanbanTaskType} from './task-type';
 
 /** Board placement reflects child evidence without rewriting lifecycle facts. */
 export function kanbanColumnStatus(item:KanbanItemSummary):KanbanItemSummary['status'] {
-    if(kanbanTaskType(item)!=='coordination'||['completed','cancelled'].includes(item.status))return item.status;
+    if(kanbanTaskType(item)!=='coordination'||item.status==='cancelled')return item.status;
     const phase=item.task?.phase;
     if(phase==='review')return 'review';
-    if(phase&&['running','preparing','analyzing','waiting-input','error','unknown','pausing','paused','resuming','cancelling'].includes(phase))return 'claimed';
+    if(phase&&['running','preparing','analyzing','waiting-input','error','unknown','pausing','paused','resuming','cancelling'].includes(phase)||item.status==='completed'&&phase==='waiting-dependency')return 'claimed';
     return item.status;
 }
 /** User participation precedes background execution and waiting. */

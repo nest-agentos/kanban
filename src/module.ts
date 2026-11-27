@@ -1,4 +1,4 @@
-import {kanbanTaskType} from './contracts';
+import {kanbanColumnStatus,kanbanTaskType} from './contracts';
 import {attentionCounts,recordAttention} from './attention';
 import {boardControlPhase} from './contracts/board-control';
 import {projectKanbanTask} from './contracts/task-projection';
@@ -11,7 +11,8 @@ import { KanbanError, type KanbanModuleOptions, type KanbanState } from './ports
 import { identity, requireValue } from './rules';
 import {createBoardState} from './board';
 import {normalizeActor, principal, principalKey, sameOwner} from './identity';
-import {queryItems, overview} from './queries';
+import {queryItems, overview, applyDeliveryPhase} from './queries';
+import {summary} from './planning';
 import {viewFromState} from './storage-codec';
 import { reduce, related } from './reducer';
 
@@ -109,15 +110,33 @@ class KanbanModule implements KanbanService {
         const {state} = await this.readView(boardId);
         return this.options.store.events(boardId, after==='latest'?Math.max(0,state.sequence-limit):after, limit, state.sequence);
     });
-    query = (boardId: string, query?: KanbanItemQuery) => this.guard(this.id(), boardId, 'query', async () => {const view = await this.readView(boardId); return structuredClone(queryItems(view.state, query, [...view.items, ...(view.state.archiveIndex ?? [])], this.now()));});
-    overview = (boardId: string) => this.guard(this.id(), boardId, 'overview', async () => {const view = await this.readView(boardId); return {...overview(view.state,this.now(),view.items),attention:attentionCounts(view.state,view.items,view.records)};});
+    query = (boardId: string, query?: KanbanItemQuery) => this.guard(this.id(), boardId, 'query', async () => {
+        const view = await this.readView(boardId);
+        const delivery = await this.closedGroupDelivery(boardId, view.items);
+        return structuredClone(queryItems(view.state, query, [...view.items, ...(view.state.archiveIndex ?? [])], this.now(), delivery));
+    });
+    overview = (boardId: string) => this.guard(this.id(), boardId, 'overview', async () => {
+        const view=await this.readView(boardId),delivery=await this.closedGroupDelivery(boardId,view.items);
+        const items=view.items.map(item=>{
+            const task=delivery?.get(item.id);return task?{...item,status:kanbanColumnStatus({...item,task:{...task,actions:[]}})}:item;
+        });
+        return {...overview(view.state,this.now(),items),attention:attentionCounts(view.state,view.items,view.records)};
+    });
     item = (boardId: string, itemId: string) => this.guard(this.id(), boardId, 'item', async () => {
         identity(itemId); const {view, value} = await this.readEntity(boardId, 'item', itemId), state = view.state, item = value as import('./contracts').KanbanItem | undefined;
-        if (item) return {item: structuredClone(item),task:projectKanbanTask(item,state.workflow,this.now(),[...view.items,...state.archiveIndex??[]])};
+        if (item) {
+            const delivery=await this.closedGroupDelivery(boardId,[summary(item)]);
+            const task=projectKanbanTask(item,state.workflow,this.now(),[...view.items,...state.archiveIndex??[]]);
+            return {item:structuredClone(item),task:applyDeliveryPhase(task,delivery?.get(item.id))};
+        }
         requireValue(state.archiveIndex?.some(i => i.id === itemId), 'ITEM_NOT_FOUND');
         const record = await this.options.store.archived(boardId, itemId); requireValue(record, 'REVISION_CONFLICT');
         return {item: structuredClone(record.item), task:projectKanbanTask(record.item,state.workflow,this.now(),state.archiveIndex), archive: {archivedAt: record.archivedAt, reason: record.reason}};
     });
+    private closedGroupDelivery(boardId:string,items:readonly import('./contracts').KanbanItemSummary[]) {
+        const closed=items.filter(item=>item.status==='completed'&&item.planning.execution==='children'&&item.deletedAt===undefined&&item.archivedAt===undefined);
+        return closed.length?this.options.projectClosedGroups?.(boardId,closed):undefined;
+    }
     related = (sessionId: string): Promise<KanbanBoard[]> => this.guard(this.id(), undefined, 'related', async () => {
         identity(sessionId); const result: KanbanBoard[] = [];
         for (const board of await this.list()) {

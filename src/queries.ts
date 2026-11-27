@@ -2,29 +2,36 @@ import {managementRoots,managementGroups,managementGrouping,planningPoolOrder,co
 import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank} from './contracts';
 import {projectKanbanTask} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
-import type {KanbanItemPage, KanbanItemQuery, KanbanItemSummary, KanbanOverview,KanbanProgress} from './contracts';
+import type {KanbanItemPage, KanbanItemQuery, KanbanItemSummary, KanbanOverview,KanbanProgress,KanbanTaskProjection} from './contracts';
 import type {KanbanState} from './ports';
 import {requireValue} from './rules';
 import {executable} from './configuration';
 import {catalog, limits, summary, terminal} from './planning';
 import {emptyTaskProgress,addTaskProgress,taskProgress} from './task-progress';
+import {sha256HexSync} from './utils';
 
-export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all = catalog(state), now = Date.now()): KanbanItemPage {
+export function applyDeliveryPhase(task:KanbanTaskProjection,delivery?:Pick<KanbanTaskProjection,'phase'|'reason'>):KanbanTaskProjection {
+    if(!delivery||task.phase!=='completed')return task;
+    const {completion:_,...current}=task;
+    return {...current,...delivery,cleanupAllowed:false,actions:task.actions.filter(action=>action!=='delete')};
+}
+export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all = catalog(state), now = Date.now(), delivery?:ReadonlyMap<string,Pick<KanbanTaskProjection,'phase'|'reason'>>): KanbanItemPage {
     const {cursor, limit = 50, ...filters} = query;
     validateQuery(query,limit,filters);
     const fingerprint = JSON.stringify(Object.fromEntries(Object.entries({...filters, view: filters.view ?? 'ready'}).sort(([a], [b]) => a.localeCompare(b)))), revision = state.board.revision;
-    all = all.map(item => ({...item, task: projectKanbanTask(item, state.workflow, now, all)}));
+    all = all.map(item => ({...item, task: applyDeliveryPhase(projectKanbanTask(item, state.workflow, now, all),delivery?.get(item.id))}));
     const selected = all.filter(item => matchesQuery(item, filters, state.board));
     const grouped = managementGrouping(query);
     const ordered = (grouped?managementRoots(selected,all):selected).sort(itemOrder(query));
     const matches = grouped?planningPoolOrder(ordered):ordered;
-    const start=queryPageStart(cursor,matches,fingerprint,revision);
+    const deliveryRevision=delivery?.size?sha256HexSync(JSON.stringify([...delivery].sort(([a],[b])=>a.localeCompare(b)))):undefined;
+    const start=queryPageStart(cursor,matches,fingerprint,revision,deliveryRevision);
     const progress = progressByParent(state, all);
     all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));
     const enriched=new Map(all.map(item=>[item.id,item]));
     const items = matches.slice(start, start + limit).map(item => enriched.get(item.id)!);
     return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)))}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
-        nextCursor: JSON.stringify({revision, after: items.at(-1)!.id, filter: fingerprint}),
+        nextCursor: JSON.stringify({revision, after: items.at(-1)!.id, filter: fingerprint,deliveryRevision}),
     } : {})};
 }
 function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuery):void {
@@ -37,14 +44,14 @@ function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuer
     if(filters.ids!==undefined)requireValue(Array.isArray(filters.ids)&&filters.ids.length<=200&&filters.ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=256),'INVALID_FILTER');
     if (filters.reference) requireValue(typeof filters.reference.system === 'string' && typeof filters.reference.id === 'string' && filters.reference.system.length <= 256 && filters.reference.id.length <= 256, 'INVALID_REFERENCE_FILTER');
 }
-function queryPageStart(cursor:string|undefined,matches:KanbanItemSummary[],fingerprint:string,revision:number):number {
+function queryPageStart(cursor:string|undefined,matches:KanbanItemSummary[],fingerprint:string,revision:number,deliveryRevision?:string):number {
     let start = 0;
     if (cursor) {
         requireValue(typeof cursor === 'string' && cursor.length <= 4000, 'INVALID_CURSOR');
-        let decoded: {revision: number; after: string; filter: string};
+        let decoded: {revision: number; after: string; filter: string;deliveryRevision?:string};
         try {decoded = JSON.parse(cursor);} catch {requireValue(false, 'INVALID_CURSOR');}
         requireValue(decoded && decoded.filter === fingerprint, 'CURSOR_SCOPE_MISMATCH');
-        requireValue(decoded.revision === revision, 'CURSOR_STALE');
+        requireValue(decoded.revision === revision&&decoded.deliveryRevision===deliveryRevision, 'CURSOR_STALE');
         start = matches.findIndex(i => i.id === decoded.after) + 1; requireValue(start > 0, 'INVALID_CURSOR');
     }
     return start;
