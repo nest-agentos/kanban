@@ -32,7 +32,7 @@ export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow
 
 function decisionGroup(row:DecisionTableRow):number {
     const {state,reason}=decisionRowState(row);
-    if(['completed','cancelled','rejected','superseded'].includes(state))return 3;
+    if(['completed','cancelled','rejected','superseded'].includes(state)||state==='failed'&&row.kind==='record')return 3;
     if(state==='draft'||reason==='confirm-decision'||reason==='awaiting-execution'
         ||row.kind==='record'&&!reason&&(row.value.status==='draft'||state==='waiting'&&!row.value.progress&&!row.value.itemIds?.length))return 2;
     if(['needs-action','failed','checking'].includes(state))return 0;

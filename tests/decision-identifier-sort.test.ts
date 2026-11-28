@@ -18,3 +18,13 @@ it('does not treat a saved decision with a formal number as an unnumbered conver
  const rows=[numbered,record('approved',2,'Zulu'),draft('chat','Discussion')];
  expect(rows.sort((a,b)=>compareDecisionRows(a,b,'title-asc')).map(row=>row.value.id)).toEqual(['chat','approved','saved']);
 });
+it('orders ended decisions together by descending number in the default list',()=>{
+ const ended=(id:string,number:number,state:string)=>{
+  const row=record(id,number,id);
+  return {...row,value:{...row.value,progress:{state,lastActivityAt:1}}};
+ };
+ const rows=[ended('old-completed',2,'completed'),ended('failed',11,'failed'),
+  ended('active',1,'running'),ended('cancelled',10,'cancelled'),ended('new-completed',12,'completed')];
+ expect(rows.sort((a,b)=>compareDecisionRows(a,b,'priority')).map(row=>row.value.id))
+  .toEqual(['active','new-completed','failed','cancelled','old-completed']);
+});
