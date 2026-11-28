@@ -82,9 +82,13 @@ it('keeps a shared-target operation with an unknown receipt reserved',async()=>{
  f.options.policy.targetActions=['build','deploy','accept','analyze','merge'];
  f.options.service.workflow=async()=>({dispatches:{a:{id:'d',itemId:'task',attempt:1,outcome:'succeeded'},b:{id:'next-run',itemId:'next',attempt:1,outcome:'succeeded'}}});
  await automaticDelivery(f.options).scan();f.jobs.get('build').state='unknown';
+ f.jobs.get('build').recovery={runId:f.jobs.get('build').runId};
  await automaticDelivery(f.options).scan();await automaticDelivery(f.options).scan();
  expect(f.run.mock.calls.map(row=>row[1].itemId)).toEqual(['task']);
  expect(await f.journal.get('automatic-target:'+JSON.stringify('project'))).toMatchObject({itemId:'task'});
+ expect(await f.journal.get('automatic-delivery:'+JSON.stringify(['b','task']))).not.toHaveProperty('code');
+ f.jobs.get('build').state='succeeded';await automaticDelivery(f.options).scan();await automaticDelivery(f.options).scan();
+ expect(f.run.mock.calls.map(row=>row[1].action)).toEqual(['build','deploy']);
 });
 it('reclaims an inactive legacy finalizer only with plugin evidence and settled operation records',async()=>{
  const f=await fixture(),retired={...f.item,id:'retired',status:'completed'};f.board.items.unshift(retired);

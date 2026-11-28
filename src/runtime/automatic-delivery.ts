@@ -101,7 +101,7 @@ async function handoffDelivery(options:Options,state:State,owner:{boardId:string
 async function resumeConfirmedOperation(options:Options,state:State):Promise<State> {
     const action=actions(state)[state.step];
     const view=await options.view(state.boardId,state.itemId),entry=view.operations.find(row=>row.id===action);
-    if(entry?.state==='running'&&entry.runId===state.requests[action]?.operationId){
+    if(entry?.runId&&entry.runId===state.requests[action]?.operationId&&(entry.state==='running'||unsettledReceipt(entry))){
         const resumed=await options.journal.update<State>(key(state.boardId,state.itemId,state.scopeId),old=>({...old!,code:undefined}));
         await reportDelivery(options,resumed);return resumed;
     }
@@ -138,6 +138,7 @@ async function advance(options:Options,state:State,manualOrder?:string[]) {
         return;
     }
     if(entry?.runId===id) {
+        if(unsettledReceipt(entry))return;
         if(entry.state==='failed'||entry.state==='cancelled'||entry.state==='unknown')throw Object.assign(new Error('Automatic step failed'),{code:entry.code??(entry.state==='unknown'?'OPERATION_OUTCOME_UNKNOWN':'AUTOMATIC_STEP_FAILED')});
         return;
     }
@@ -146,6 +147,9 @@ async function advance(options:Options,state:State,manualOrder?:string[]) {
     const request=state.requests[action]??{operationId:id,itemId:state.itemId,scopeId:state.scopeId,action,expectedRevision:view.revision,selections:{}};
     state=await options.journal.update<State>(storageKey,old=>({...old!,requests:{...old!.requests,[action]:old!.requests[action]??request}}));
     if(await admitted(options,state))await options.run(state.boardId,state.requests[action]);
+}
+function unsettledReceipt(entry:KanbanItemOperations['operations'][number]):boolean {
+    return entry.state==='unknown'&&!!entry.runId&&entry.recovery?.runId===entry.runId;
 }
 export async function automaticDeliveryStatus(journal:KanbanAutomationJournal,board:string,item:string,scopeId?:string,legacySteps:string[]=[]):Promise<NonNullable<KanbanItemOperations['automatic']>|undefined> {
     const state=await journal.get<State>(key(board,item,scopeId));
