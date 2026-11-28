@@ -137,12 +137,12 @@ it('orders by progress groups before slicing pages and uses numeric decision ref
     const row=(id:string,number:number,state:NonNullable<KanbanRecordSummary['progress']>['state'],reason?:string)=>({
         ...record(id),number,progress:{state,lastActivityAt:2,reason},
     });
-    const blocked=Array.from({length:50},(_,i)=>row('blocked-'+i,i+1,'failed'));
-    const f=fixture([row('completed',10,'completed'),row('cancelled',12,'cancelled'),
+    const blocked=Array.from({length:50},(_,i)=>row('blocked-'+i,i+1,'needs-action'));
+    const f=fixture([row('completed',10,'completed'),row('cancelled',12,'cancelled'),row('failed',11,'failed'),
         row('planning',99,'waiting','awaiting-execution'),row('pending-9',9,'running'),row('pending-10',10,'waiting'),...blocked]);
     f.recordConversations.mockResolvedValue([]);
     const {page:first}=await decisionSnapshot(f.source,'board');
     const {page:next}=await decisionSnapshot(f.source,'board',{cursor:first!.nextCursor});
     expect(first!.decisionRows.map(row=>row.value.id)).toEqual(blocked.map(row=>row.id).reverse());
-    expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-10','pending-9','planning','cancelled','completed']);
+    expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-10','pending-9','planning','cancelled','failed','completed']);
 });
