@@ -20,6 +20,7 @@ export interface KanbanItemSummary {
     task?: import('./task-state').KanbanTaskProjection;
     assignee?: {kind?: string; id: string};
     number?: number;
+    subNumber?: number;
     discoveryFingerprint?: string; pendingAmendments?: number;
     id: string; title: string; status: KanbanItem['status']; revision: number; createdAt: number; updatedAt: number;
     externalRefs?: KanbanExternalReference[];

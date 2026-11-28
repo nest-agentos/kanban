@@ -41,7 +41,7 @@ it('migrates legacy nesting and orphans once while retaining identities, Session
     for(const item of after.board.items.filter(item=>original.has(item.id)))expect([item.id,item.createdAt,item.updatedAt]).toEqual([item.id,original.get(item.id)!.createdAt,original.get(item.id)!.updatedAt]);
     const fallback=after.board.items.find(item=>item.title==='Ungrouped')!;expect(fallback.purpose).toBeUndefined();expect(after.board.items.find(item=>item.id==='orphan')!.planning!.parentId).toBe(fallback.id);
     expect(after.workflow).toEqual(before.workflow);await migrateTaskHierarchy(f.store,options);expect(await f.store.read('b')).toEqual(after);
-    const oldReference='KBT-1-'+original.get('parent')!.number;expect(await f.service.resolve(oldReference)).toMatchObject({itemId:'parent'});
+    const parentOrig=original.get('parent')!,oldReference=`KBT-1-${parentOrig.number}${parentOrig.subNumber?`#${parentOrig.subNumber}`:''}`;expect(await f.service.resolve(oldReference)).toMatchObject({itemId:'parent'});
 });
 it('keeps decision priority optional, accepts P0, clears it and rejects invalid mutations atomically',async()=>{
     const f=await fixture();await f.run({type:'append-record',record:{id:'d',kind:'decision',title:'Decision',content:'Scope',rationale:'Evidence',itemIds:[],sources:[]}});

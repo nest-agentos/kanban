@@ -32,6 +32,7 @@ export interface KanbanItem {
     deletedAt?: number;
     restartedFrom?: string;
     number?: number;
+    subNumber?: number;
     origin?: {kind: 'direct' | 'discovery'; principal: KanbanPrincipal; runId?: string; fingerprint?: string}; amendments?: KanbanAmendment[];
     id: string; title: string; responsibility: string; acceptance: string; eligibleAgentIds?: string[]; eligiblePrincipals?: KanbanPrincipal[];
     status: 'proposed' | 'backlog' | 'open' | 'claimed' | 'review' | 'completed' | 'cancelled'; revision: number;
@@ -53,6 +54,7 @@ export interface KanbanBoard {
     executionControl?: import('./board-control').KanbanBoardControl;
     automation?: import('./automation').KanbanAutomationSettings;
     number?: number;
+    subNumber?: number;
     id: string; scope: { kind: 'system' } | { kind: 'project'; projectId: string } | {kind: 'collection'; namespace: string; id: string};
     title: string; policy: KanbanPolicy; agents?: Array<{ agentId: string; responsibility: string }>; members?: KanbanMember[];
     workTypes?: KanbanWorkType[]; defaultWorkType?: string; columns?: KanbanColumn[]; notifications?: KanbanNotificationPolicy; revision: number; items: KanbanItem[];

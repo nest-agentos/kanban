@@ -210,10 +210,10 @@ it('allocates readable task IDs transactionally while numbering custom IDs indep
     const request = {operationId:'auto-create',expectedRevision:(await f.human.read('board')).revision,
         command:{type:'create-item' as const,item:{title:'Auto task',responsibility:'Build',acceptance:'Verify'}}};
     const first = await f.human.execute('board',request), item = first.items.find(item=>item.title==='Auto task')!;
-    expect(item.id).toBe('task-003'); expect(item.number).toBe(3);
+    expect(item.id).toBe('task-002'); expect(item.number).toBe(2);
     expect(await f.human.execute('board',request)).toEqual(first);
     await f.run({type:'create-item',item:{id:'meaningful-name',title:'Named task',responsibility:'Build',acceptance:'Verify'}},f.human);
-    expect((await f.human.item('board','meaningful-name')).item.number).toBe(4);
+    expect((await f.human.item('board','meaningful-name')).item.number).toBe(3);
     await expect(f.run({type:'create-item',item:{id:'meaningful-name',title:'Duplicate',responsibility:'Build',acceptance:'Verify'}},f.human)).rejects.toMatchObject({code:'ITEM_EXISTS'});
 });
 
@@ -339,9 +339,29 @@ it('distinguishes stable coordination and execution references without changing 
  const f=await fixture();await f.run({type:'create-item',item:{id:'coordinate',title:'Coordinate',responsibility:'Coordinate',acceptance:'Accepted'},planning:{kind:'feature',execution:'children',priority:2,dependencies:[],references:[]}});
  const task=await f.item(),group=(await f.service.item('board','coordinate')).item;
  expect(task.taskType).toBe('execution');expect(group.taskType).toBe('coordination');
- expect(await f.service.resolve(`KBT-1-${task.number}`)).toMatchObject({itemId:task.id,reference:`KBT-1-${task.number}`});
+ expect(await f.service.resolve(`KBT-1-${task.number}${task.subNumber?`#${task.subNumber}`:''}`)).toMatchObject({itemId:task.id,reference:`KBT-1-${task.number}${task.subNumber?`#${task.subNumber}`:''}`});
  expect(await f.service.resolve(`KBC-1-${group.number}`)).toMatchObject({itemId:group.id,reference:`KBC-1-${group.number}`});
- expect(await f.service.resolve(`KBC-1-${task.number}`)).toMatchObject({itemId:task.id,reference:`KBT-1-${task.number}`});
+ expect(await f.service.resolve(`KBC-1-${task.number}#${task.subNumber}`)).toMatchObject({itemId:task.id,reference:`KBT-1-${task.number}#${task.subNumber}`});
+});
+
+it('reuses decision numbers for linked coordination tasks and suffixes child tasks with #1, #2',async()=>{
+ const f=await fixture();
+ await f.service.create({id:'clean',title:'Clean',scope:{kind:'system'},members:[{kind:'human',id:'human',responsibility:'Manage',roles:['coordinator','worker']}]});
+ const dec={id:'dec-1',kind:'decision' as const,title:'Decision',content:'Scope',rationale:'Goal',itemIds:[],externalRefs:[{system:'nestos-decision-run',id:'run-1'}],sources:[]};
+ await f.service.execute('clean',{operationId:'dec',expectedRevision:1,command:{type:'append-record',record:dec}});
+ const record=await f.service.record('clean','dec-1');
+ expect(record.number).toBe(1);
+ await f.service.execute('clean',{operationId:'coord',expectedRevision:2,command:{type:'create-item',item:{id:'coord-1',taskType:'coordination',title:'Coord',responsibility:'Manage',acceptance:'Done',externalRefs:[{system:'nestos-decision-run',id:'run-1'}]}}});
+ const coord=(await f.service.item('clean','coord-1')).item;
+ expect(coord.number).toBe(record.number);
+ expect(await f.service.resolve(`KBC-2-${record.number}`)).toMatchObject({itemId:'coord-1',reference:`KBC-2-${record.number}`});
+ await f.service.execute('clean',{operationId:'sub1',expectedRevision:3,command:{type:'create-item',item:{id:'sub-1',taskType:'execution',title:'Sub 1',responsibility:'Work',acceptance:'Done'},planning:{kind:'task',parentId:'coord-1',priority:2,dependencies:[],references:[]}}});
+ await f.service.execute('clean',{operationId:'sub2',expectedRevision:4,command:{type:'create-item',item:{id:'sub-2',taskType:'execution',title:'Sub 2',responsibility:'Work',acceptance:'Done'},planning:{kind:'task',parentId:'coord-1',priority:2,dependencies:[],references:[]}}});
+ const sub1=(await f.service.item('clean','sub-1')).item,sub2=(await f.service.item('clean','sub-2')).item;
+ expect(sub1).toMatchObject({number:record.number,subNumber:1});
+ expect(sub2).toMatchObject({number:record.number,subNumber:2});
+ expect(await f.service.resolve(`KBT-2-${record.number}#1`)).toMatchObject({itemId:'sub-1',reference:`KBT-2-${record.number}#1`});
+ expect(await f.service.resolve(`KBT-2-${record.number}#2`)).toMatchObject({itemId:'sub-2',reference:`KBT-2-${record.number}#2`});
 });
 
 it('turns a confirmed coordination plan into execution children without dispatching its parent',async()=>{

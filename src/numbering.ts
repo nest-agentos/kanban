@@ -1,6 +1,7 @@
 import type {KanbanState} from './ports';
 import {requireValue} from './rules';
 import {isRecurringTask} from './contracts/references';
+import {kanbanTaskType} from './contracts/task-type';
 
 export const boardCounterKey = 'counter/board';
 export const boardNumberKey = (number: number): string => `reference/board/${number}`;
@@ -20,10 +21,63 @@ export function patchBoardNumber(raw: string, number: number): string {
 /** Counters and identities live in the board commit, including drafts and archived items. */
 export function numberEntities(state: KanbanState): void {
     const high = state.numbering ??= {item: 0, log: 0, decision: 0};
+    for (const kind of ['log', 'decision'] as const) high[kind] = assign((state.records ?? []).filter(record => record.kind === kind), high[kind]);
     const items = [...state.board.items, ...(state.archiveIndex ?? []), ...(state.archiveWrites ?? []).flatMap(write => write.value ? [write.value.item] : [])];
     for (const item of items) if (isRecurringTask(item)) item.recurring = true;
-    high.item = assign(items, high.item);
-    for (const kind of ['log', 'decision'] as const) high[kind] = assign((state.records ?? []).filter(record => record.kind === kind), high[kind]);
+    high.item = assignItems(items, (state.records ?? []).filter(record => record.kind === 'decision'), high.item);
+}
+function assignItems(
+    rows: Array<import('./contracts').KanbanItem | import('./contracts').KanbanItemSummary>,
+    decisions: Array<import('./contracts').KanbanProjectRecord>,
+    high: number,
+): number {
+    counter(String(high));
+    const used = new Map<string, string>(), known = new Map<string, {number: number; subNumber?: number}>();
+    const rootUsed = new Set<number>(), maxSub = new Map<number, number>();
+    const byId = new Map(rows.map(row => [row.id, row]));
+    for (const row of rows) if (row.number !== undefined) {
+        const key = `${row.number}#${row.subNumber ?? 0}`;
+        requireValue(Number.isSafeInteger(row.number) && row.number > 0
+            && (row.subNumber === undefined || Number.isSafeInteger(row.subNumber) && row.subNumber > 0)
+            && (!used.has(key) || used.get(key) === row.id)
+            && (!known.has(row.id) || known.get(row.id)!.number === row.number && known.get(row.id)!.subNumber === row.subNumber), 'INVALID_NUMBERING');
+        used.set(key, row.id); known.set(row.id, {number: row.number, subNumber: row.subNumber});
+        if (row.subNumber === undefined) rootUsed.add(row.number);
+        else maxSub.set(row.number, Math.max(maxSub.get(row.number) ?? 0, row.subNumber));
+        high = Math.max(high, row.number);
+    }
+    const nextRoot = () => {
+        do { requireValue(high < Number.MAX_SAFE_INTEGER, 'NUMBER_COUNTER_EXHAUSTED'); high++; } while (rootUsed.has(high));
+        rootUsed.add(high); return high;
+    };
+    for (const row of rows) if (row.number === undefined && !row.planning?.parentId) {
+        if (known.has(row.id)) { const v = known.get(row.id)!; row.number = v.number; row.subNumber = v.subNumber; continue; }
+        const linked = kanbanTaskType(row) === 'coordination' ? decisions.find(rec => rec.itemIds.includes(row.id)
+            || row.externalRefs?.some(ref => ref.system === 'nestos-decision-run' && rec.externalRefs?.some(r => r.system === ref.system && r.id === ref.id))) : undefined;
+        const linkedNumber = linked?.number;
+        let assigned: number;
+        if (linkedNumber !== undefined && !rootUsed.has(linkedNumber)) {
+            assigned = linkedNumber; rootUsed.add(assigned); high = Math.max(high, assigned);
+        } else {
+            assigned = nextRoot();
+        }
+        row.number = assigned;
+        known.set(row.id, {number: assigned});
+    }
+    for (const row of rows) if (row.number === undefined) {
+        if (known.has(row.id)) { const v = known.get(row.id)!; row.number = v.number; row.subNumber = v.subNumber; continue; }
+        const parent = row.planning?.parentId ? byId.get(row.planning.parentId) : undefined;
+        if (parent?.number !== undefined) {
+            row.number = parent.number;
+            const nextSub = (maxSub.get(parent.number) ?? 0) + 1;
+            maxSub.set(parent.number, nextSub);
+            row.subNumber = nextSub;
+        } else {
+            row.number = nextRoot();
+        }
+        known.set(row.id, {number: row.number, subNumber: row.subNumber});
+    }
+    return high;
 }
 function assign(rows: Array<{id: string; number?: number}>, high: number): number {
     counter(String(high)); const used = new Map<number, string>(), known = new Map<string, number>();
