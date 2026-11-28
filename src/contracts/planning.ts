@@ -34,7 +34,7 @@ export interface KanbanItemQuery {
     ids?:string[];includeDeleted?: boolean; excludeArchived?:boolean; excludePlanning?:boolean;
     restartedFrom?: string;
     phase?: import('./task-state').KanbanTaskPhase;
-    view?: 'ready' | 'backlog' | 'in-progress' | 'review' | 'closed' | 'proposed' | 'archive' | 'all';
+    view?: 'ready' | 'backlog' | 'in-progress' | 'review' | 'closed' | 'proposed' | 'archive' | 'all' | import('./task-display').KanbanTaskListState;
     area?: string; milestone?: string; parentId?: string; kind?: KanbanPlanning['kind'];
     reference?: Pick<KanbanExternalReference, 'system' | 'id'>;
     sessionId?: string; search?: string; limit?: number; cursor?: string;

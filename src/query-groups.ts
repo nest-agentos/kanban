@@ -14,11 +14,11 @@ function managementOwner(item:KanbanItemSummary,byId:Map<string,KanbanItemSummar
     }
     return owner;
 }
-export function managementGroups(roots:KanbanItemSummary[],all:KanbanItemSummary[],preferred?:Set<string>):KanbanTaskGroup[] {
+export function managementGroups(roots:KanbanItemSummary[],all:KanbanItemSummary[],preferred?:Set<string>,filtered=false):KanbanTaskGroup[] {
     const live=all.filter(row=>row.deletedAt===undefined&&row.archivedAt===undefined);
     const byId=new Map(live.map(row=>[row.id,row])),children=new Map<string,KanbanItemSummary[]>();
     for(const row of live){
-        if(['completed','cancelled'].includes(row.status))continue;
+        if(['completed','cancelled'].includes(row.task?.phase??row.status)||filtered&&!preferred?.has(row.id))continue;
         const owner=managementOwner(row,byId);if(owner.id===row.id)continue;
         const rows=children.get(owner.id)??[];rows.push(row);children.set(owner.id,rows);
     }
@@ -51,5 +51,5 @@ function preview(items:KanbanItemSummary[],planning:boolean,preferred?:Set<strin
 }
 
 export function managementGrouping(query:KanbanItemQuery):boolean {
-    return query.groupBy==='management'&&!['archive','closed'].includes(query.view??'all');
+    return query.groupBy==='management'&&!['archive','closed','ended'].includes(query.view??'all');
 }

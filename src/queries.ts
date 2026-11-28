@@ -1,5 +1,5 @@
 import {managementRoots,managementGroups,managementGrouping,planningPoolOrder,compareItemNumbers} from './query-groups';
-import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank} from './contracts';
+import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank,kanbanTaskListState,kanbanTaskListViews} from './contracts';
 import {projectKanbanTask} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
 import type {KanbanItemPage, KanbanItemQuery, KanbanItemSummary, KanbanOverview,KanbanProgress,KanbanTaskProjection} from './contracts';
@@ -22,6 +22,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     all = all.map(item => ({...item, task: applyDeliveryPhase(projectKanbanTask(item, state.workflow, now, all),delivery?.get(item.id))}));
     const selected = all.filter(item => matchesQuery(item, filters, state.board));
     const grouped = managementGrouping(query);
+    const filteredGroup = kanbanTaskListViews.some(view=>view===query.view);
     const ordered = (grouped?managementRoots(selected,all):selected).sort(itemOrder(query));
     const matches = grouped?planningPoolOrder(ordered):ordered;
     const deliveryRevision=delivery?.size?sha256HexSync(JSON.stringify([...delivery].sort(([a],[b])=>a.localeCompare(b)))):undefined;
@@ -30,7 +31,7 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));
     const enriched=new Map(all.map(item=>[item.id,item]));
     const items = matches.slice(start, start + limit).map(item => enriched.get(item.id)!);
-    return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)))}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
+    return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)),filteredGroup)}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
         nextCursor: JSON.stringify({revision, after: items.at(-1)!.id, filter: fingerprint,deliveryRevision}),
     } : {})};
 }
@@ -39,7 +40,7 @@ function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuer
     requireValue(!query.groupBy||!query.parentId,'INVALID_GROUPING');
     requireValue(query.sort===undefined||!!query.parentId&&['number-desc','unfinished-number-asc'].includes(query.sort),'INVALID_SORT');
     requireValue(Number.isSafeInteger(limit) && limit >= 1 && limit <= 200, 'INVALID_PAGE_SIZE');
-    requireValue(['ready', 'backlog', 'in-progress', 'review', 'closed', 'proposed', 'archive', 'all'].includes(query.view ?? 'ready'), 'INVALID_VIEW');
+    requireValue(['ready', 'backlog', 'in-progress', 'review', 'closed', 'proposed', 'archive', 'all', ...kanbanTaskListViews].includes(query.view ?? 'ready'), 'INVALID_VIEW');
     for (const field of ['area', 'milestone', 'parentId', 'kind', 'sessionId', 'search', 'restartedFrom'] as const) if (filters[field] !== undefined) requireValue(typeof filters[field] === 'string' && filters[field]!.length <= 256, 'INVALID_FILTER');
     if(filters.ids!==undefined)requireValue(Array.isArray(filters.ids)&&filters.ids.length<=200&&filters.ids.every(id=>typeof id==='string'&&id.length>0&&id.length<=256),'INVALID_FILTER');
     if (filters.reference) requireValue(typeof filters.reference.system === 'string' && typeof filters.reference.id === 'string' && filters.reference.system.length <= 256 && filters.reference.id.length <= 256, 'INVALID_REFERENCE_FILTER');
@@ -63,7 +64,15 @@ function itemOrder(query: KanbanItemQuery): (a: KanbanItemSummary, b: KanbanItem
     if(query.sort==='number-desc')return (a,b)=>(b.number??0)-(a.number??0)||order(a,b);
     if(query.sort==='unfinished-number-asc')return (a,b)=>Number(terminal(a))-Number(terminal(b))||compareItemNumbers(a,b)||order(a,b);
     if(query.view==='archive')return (a,b)=>(b.archivedAt??0)-(a.archivedAt??0)||a.id.localeCompare(b.id);
-    return query.groupBy==='management'?attentionOrder:order;
+    if(query.view==='ended')return endedOrder;
+    return query.groupBy==='management'?boardOrder:order;
+}
+function endedOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
+    return (b.number??0)-(a.number??0)||order(a,b);
+}
+function boardOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
+    const left=kanbanTaskListState(a)==='ended',right=kanbanTaskListState(b)==='ended';
+    return Number(left)-Number(right)||(left?endedOrder(a,b):attentionOrder(a,b));
 }
 function attentionOrder(a:KanbanItemSummary,b:KanbanItemSummary):number {
     return kanbanAttentionRank(a)-kanbanAttentionRank(b)||order(a,b);
@@ -75,7 +84,7 @@ function matchesQuery(item: KanbanItemSummary, query: Omit<KanbanItemQuery, 'cur
     if (item.deletedAt !== undefined && !query.includeDeleted) return false;
     if (query.restartedFrom !== undefined && item.restartedFrom !== query.restartedFrom) return false;
     if (query.phase && item.task?.phase !== query.phase) return false;
-    if (!matchesView({...item,status:kanbanColumnStatus(item)}, query.view ?? 'ready')) return false;
+    if (!matchesView(item, query.view ?? 'ready')) return false;
     for (const field of ['area', 'milestone', 'parentId', 'kind'] as const) if (query[field] !== undefined && item.planning[field] !== query[field]) return false;
     if (query.reference && !item.externalRefs?.some(r => r.system === query.reference!.system && r.id === query.reference!.id)) return false;
     if (query.sessionId && !item.sessionIds.includes(query.sessionId)) return false;
@@ -86,9 +95,12 @@ function matchesView(item: KanbanItemSummary, view: KanbanItemQuery['view']): bo
     if (view === 'archive') return item.archivedAt !== undefined;
     if (view === 'all') return true;
     if (item.archivedAt !== undefined) return false;
-    if (view === 'in-progress') return item.status === 'claimed' || item.status === 'review';
-    if (view === 'closed') return terminal(item);
-    return item.status === ({ready: 'open', backlog: 'backlog', review: 'review', proposed: 'proposed'} as Record<string, string>)[view!];
+    if(view==='attention')return ['waiting-input','error','unknown','review'].includes(item.task?.phase??'');
+    if(view==='active'||view==='not-started'||view==='ended')return kanbanTaskListState(item)===view;
+    const status=kanbanColumnStatus(item);
+    if (view === 'in-progress') return status === 'claimed' || status === 'review';
+    if (view === 'closed') return terminal({status});
+    return status === ({ready: 'open', backlog: 'backlog', review: 'review', proposed: 'proposed'} as Record<string, string>)[view!];
 }
 export function overview(state: KanbanState, now: number, items = state.board.items.map(summary)): KanbanOverview {
     items=items.filter(item=>item.deletedAt===undefined&&item.purpose!=='planning');

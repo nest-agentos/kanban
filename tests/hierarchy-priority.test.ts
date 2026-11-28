@@ -69,3 +69,31 @@ it('leaves startup migration retryable after a storage failure and logs a safe c
     expect(await f.store.read('b')).toEqual(before);expect(log).toHaveBeenCalledWith(expect.objectContaining({stage:'task.hierarchy.migrate',result:'failure',code:'ENOSPC'}));
     expect(JSON.stringify(log.mock.calls)).not.toContain('PRIVATE_CONTENT');await migrateTaskHierarchy(f.store,options);expect((await f.store.read('b'))!.hierarchyVersion).toBe(1);
 });
+
+it('filters task list states before pagination and combines ended tasks in descending number order',async()=>{
+    const f=await fixture();
+    const ids=['waiting','queued','running','needs-help','old-completed','cancelled','new-completed','archived'];
+    for(const id of ids)await f.create(id);
+    const state=await f.store.update('b','status-fixture','status-fixture',saved=>{
+        const status={running:'claimed','old-completed':'completed',cancelled:'cancelled','new-completed':'completed',archived:'completed'} as const;
+        for(const item of saved!.board.items){
+            item.status=status[item.id as keyof typeof status]??'open';
+            item.launch={startAt:Number.MAX_SAFE_INTEGER,...(item.id==='queued'?{admittedAt:1}:{})};
+            if(item.id==='needs-help')item.analysis={itemId:item.id,state:'failed',code:'PLANNING_FAILED'};
+        }
+        return saved!;
+    });
+    await f.run({type:'archive-items',itemIds:['archived'],reason:'manual'});
+    const items=async(view:'not-started'|'active'|'attention'|'archive')=>(await f.service.query('b',{view})).items.map(row=>row.id);
+    expect(await items('not-started')).toEqual(['waiting']);
+    expect(await items('active')).toEqual(expect.arrayContaining(['queued','running','needs-help']));
+    expect(await items('attention')).toEqual(['needs-help']);
+    expect(await items('archive')).toEqual(['archived']);
+    const first=await f.service.query('b',{view:'ended',groupBy:'management',limit:2});
+    expect(first.items.map(row=>row.id)).toEqual(['new-completed','cancelled']);
+    expect((await f.service.query('b',{view:'ended',groupBy:'management',limit:2,cursor:first.nextCursor})).items.map(row=>row.id)).toEqual(['old-completed']);
+    const {queryItems}=await import('../src/queries');
+    const pending=new Map([['new-completed',{phase:'error' as const,reason:'DELIVERY_BLOCKED'}]]);
+    expect(queryItems(state,{view:'ended'},undefined,0,pending).items.map(row=>row.id)).not.toContain('new-completed');
+    expect(queryItems(state,{view:'attention'},undefined,0,pending).items.map(row=>row.id)).toContain('new-completed');
+});

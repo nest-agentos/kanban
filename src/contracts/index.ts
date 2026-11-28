@@ -63,7 +63,7 @@ export type {KanbanOperationWaiver, KanbanAcceptanceResult} from './operation-wa
 export {recordArchiveBlocker} from './record-archive';
 export type {KanbanRecordArchiveRequest,KanbanRecordArchiveResult} from './record-archive';
 
-export {kanbanColumnStatus,kanbanAttentionRank} from './task-display';
+export {kanbanColumnStatus,kanbanAttentionRank,kanbanTaskListViews,kanbanTaskListState,type KanbanTaskListState} from './task-display';
 
 export type {KanbanDecisionRow,KanbanDecisionPage,KanbanDecisionSnapshot,KanbanDecisionQuery,DecisionSort} from './decision-page';
 export {DEFAULT_DECISION_SORT,decisionSorts} from './decision-page';
