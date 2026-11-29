@@ -4,6 +4,7 @@ import {createVFS,MemoryBackend} from '@nestos/vfs-core';
 import {assembleKanbanRuntime} from '../src/runtime/runtime';
 import {recordArchiveBlocker,type KanbanCommand} from '../src/contracts';
 import {applyRecord} from '../src/project-records';
+import {taskProgress} from '../src/task-progress';
 const closes:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0).reverse())await close();});
 async function fixture(finalization=false){
@@ -39,6 +40,38 @@ it('rejects active runtime work and stale record revisions through both archive 
 });
 it.each(['running','waiting','needs-action','checking','cancelling'])('blocks archive availability for %s',state=>{
     expect(recordArchiveBlocker({status:'confirmed',progress:{state,lastActivityAt:1} as any})).toBe('RECORD_EXECUTION_UNSETTLED');
+});
+it('requires settled tasks or a confirmed end before task creation for failed decisions',()=>{
+    const failure={state:'failed' as const,lastActivityAt:1};
+    const record={status:'confirmed' as const,itemIds:['task']};
+    const progress={...failure,tasks:{management:taskProgress(['cancelled']),execution:taskProgress(['cancelled','completed'])}};
+    expect(recordArchiveBlocker({...record,progress})).toBeUndefined();
+    progress.tasks.execution=taskProgress(['cancelled','paused']);
+    expect(recordArchiveBlocker({...record,progress})).toBe('RECORD_EXECUTION_UNSETTLED');
+    expect(recordArchiveBlocker({...record,progress:failure})).toBe('RECORD_EXECUTION_UNSETTLED');
+    expect(recordArchiveBlocker({...record,itemIds:[],progress:{...failure,finishedAt:1,groupIds:[]}})).toBeUndefined();
+    expect(recordArchiveBlocker({...record,itemIds:[],progress:{...failure,finishedAt:1,groupIds:['missing']}})).toBe('RECORD_EXECUTION_UNSETTLED');
+});
+it('archives a confirmed decision only after its cancelled task and execution have settled',async()=>{
+    const f=await fixture();
+    await f.command({type:'review-record',recordId:'draft',accept:true});
+    await f.command({type:'create-item',item:{id:'task',title:'Task',responsibility:'Work',acceptance:'Verify'}});
+    await f.command({type:'link-record',recordId:'draft',itemId:'task'});
+    await f.command({type:'cancel-item',itemId:'task',reason:'No longer needed'});
+    const record=await f.service.record('b','draft'),before=await f.service.item('b','task');
+    const run={id:'run',recordId:record.id,boardId:'b',rootItemId:'task',itemIds:['task'],createdAt:1,updatedAt:2,state:'unknown'};
+    await f.journal.update('record-runs:b',()=>[run]);
+    const request={recordId:record.id,operationId:'archive-unknown',action:'archive' as const,expectedRevision:record.revision};
+    await expect(f.service.controlRecord!('b',request)).rejects.toMatchObject({code:'RECORD_EXECUTION_UNSETTLED'});
+    expect(f.log).toHaveBeenCalledWith(expect.objectContaining({operationId:request.operationId,stage:'record.archive.verify.active-runs',count:1}));
+    await f.journal.update('record-runs:b',()=>[{...run,state:'failed',code:'DECISION_TASK_CANCELLED'}]);
+    const runs=await f.journal.runSummaries('b',record.id);
+    await f.service.controlRecord!('b',{...request,operationId:'archive-settled'});
+    const archived=(await f.service.records('b',{includeArchived:true})).items.find(row=>row.id===record.id);
+    expect(archived).toMatchObject({status:'confirmed',archivedAt:expect.any(Number),progress:{state:'failed',phase:'cancelled'}});
+    expect(await f.service.item('b','task')).toEqual(before);
+    expect(await f.journal.runSummaries('b',record.id)).toEqual(runs);
+    expect(await f.journal.get('record-control:'+JSON.stringify(['b',record.id]))).toBeUndefined();
 });
 it('keeps unfinished finalization and descendants visible despite settled parent metadata',()=>{
     expect(recordArchiveBlocker({status:'confirmed',progress:{state:'completed',lastActivityAt:1,followUps:[{state:'blocked'} as any]}})).toBe('RECORD_EXECUTION_UNSETTLED');

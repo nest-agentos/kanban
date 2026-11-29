@@ -27,7 +27,7 @@ function recordArchiver(service:KanbanClient,journal:KanbanAutomationJournal,log
             const record=await service.record(boardId,request.recordId);
             if(record.archivedAt!==undefined)return;
             requireValue(request.expectedRevision===undefined||record.revision===request.expectedRevision,'REVISION_CONFLICT');
-            await verifyRecordArchive(journal,boardId,request.recordId,readRecords);
+            await verifyRecordArchive(journal,boardId,request.recordId,readRecords,request.operationId);
             await journalCommand(journal,service,boardId,'record-archive:'+JSON.stringify([boardId,request.recordId,request.operationId]),{type:'archive-record',recordId:request.recordId,recordRevision:record.revision});
             log({operationId:request.operationId,boardId,stage:'record.archive',result:'success',durationMs:Date.now()-started});
         }catch(error){log({operationId:request.operationId,boardId,stage:'record.archive',result:'failure',code:safeCode(error,'RECORD_ARCHIVE_FAILED'),durationMs:Date.now()-started});throw error;}
@@ -53,9 +53,15 @@ function recordArchiveBatch(journal:KanbanAutomationJournal,log:Log,archive:Arch
     };
 }
 
-export async function verifyRecordArchive(journal:KanbanAutomationJournal,boardId:string,recordId:string,readRecords:(board:string)=>Promise<KanbanRecordPage>):Promise<void> {
+export async function verifyRecordArchive(journal:KanbanAutomationJournal,boardId:string,recordId:string,readRecords:(board:string)=>Promise<KanbanRecordPage>,operationId?:string):Promise<void> {
+    const started=Date.now();
     const record=(await readRecords(boardId)).items.find(row=>row.id===recordId);requireValue(record,'RECORD_NOT_FOUND');
-    const code=recordArchiveBlocker(record);requireValue(!code||code==='RECORD_ARCHIVED',code??'RECORD_EXECUTION_UNSETTLED');
+    const code=recordArchiveBlocker(record);
+    if(code&&code!=='RECORD_ARCHIVED'){
+        if(operationId)journal.diagnostic({operationId,boardId,stage:'record.archive.verify.progress',result:'failure',code,durationMs:Date.now()-started});
+        requireValue(false,code);
+    }
     const runs=await journal.activeRecordRuns(boardId,recordId);
+    if(runs.length&&operationId)journal.diagnostic({operationId,boardId,stage:'record.archive.verify.active-runs',result:'failure',code:'RECORD_EXECUTION_UNSETTLED',count:runs.length,durationMs:Date.now()-started});
     requireValue(!runs.length,'RECORD_EXECUTION_UNSETTLED');
 }
