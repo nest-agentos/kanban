@@ -71,7 +71,7 @@ export {decisionRowState,decisionRowPriority} from './decision-row-state';
 export {decisionSort,compareDecisionRows} from './decision-sort';
 
 export {DECISION_SORT_PREFERENCE_KEY,DECISION_SEARCH_LIMIT,decisionFilterStates,type DecisionFilterState,type KanbanDecisionFilters} from './decision-page';
-export {decisionRecordsQuery,decisionRows,decisionPageFilter} from './decision-filters';
+export {decisionRecordsQuery,readDecisionRecords,decisionRows,decisionPageFilter} from './decision-filters';
 export type {KanbanPreparedDecision} from './decision-page';
 
 export {conversationDraftRemovalBlocker} from './record-conversation';

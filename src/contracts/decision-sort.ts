@@ -9,8 +9,12 @@ export function decisionSort(value:unknown):DecisionSort {
     return decisionSorts.includes(value as DecisionSort)?value as DecisionSort:DEFAULT_DECISION_SORT;
 }
 export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow,sort:DecisionSort,projectLabel?:(row:DecisionTableRow)=>string,collator=textCollator):number {
-    if(sort==='priority')return decisionGroup(left)-decisionGroup(right)
-        ||compareSegmentedIdentifiers(identifier(right),identifier(left),collator)||stableOrder(left,right);
+    if(sort==='priority'){
+        const group=decisionGroup(left);
+        const order=compareSegmentedIdentifiers(identifier(left),identifier(right),collator);
+        const unnumbered=Number(left.kind==='conversation')-Number(right.kind==='conversation');
+        return group-decisionGroup(right)||unnumbered||(group===3?-order:order)||stableOrder(left,right);
+    }
     const byTitle=sort.startsWith('title-');
     const drafts=Number(right.kind==='conversation')-Number(left.kind==='conversation');
     if(byTitle&&drafts)return drafts;

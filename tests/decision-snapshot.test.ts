@@ -1,9 +1,9 @@
 import {expect,it,vi} from 'vitest';
 import {decisionSnapshot} from '../src/runtime/decision-page';
-import type {KanbanClient,KanbanRecordSummary} from '../src/contracts';
+import type {KanbanClient,KanbanRecordPage,KanbanRecordQuery,KanbanRecordSummary} from '../src/contracts';
 const record=(id:string):KanbanRecordSummary=>({id,kind:'decision',status:'confirmed',title:id,createdAt:1,updatedAt:2,itemIds:['task'],sessionIds:[],progress:{state:'running',lastActivityAt:2}});
 function fixture(items=[record('decision')]) {
-    const records=vi.fn(async()=>({revision:3,total:items.length,items})),recordConversations=vi.fn(async()=>[{id:'chat',boardId:'board',recordId:'decision',purpose:'coordination',state:'blocked',code:'INPUT_REQUIRED',createdAt:1,lastActivityAt:4}]);
+    const records=vi.fn(async(_board:string,_query?:KanbanRecordQuery):Promise<KanbanRecordPage>=>({revision:3,total:items.length,items})),recordConversations=vi.fn(async()=>[{id:'chat',boardId:'board',recordId:'decision',purpose:'coordination',state:'blocked',code:'INPUT_REQUIRED',createdAt:1,lastActivityAt:4}]);
     const catalog=vi.fn(async()=>[{id:'board',title:'Board'}]),recordResources=vi.fn(async()=>[{reference:{system:'project',id:'p'},label:'Project'}]),execute=vi.fn();
     return {source:{records,recordConversations,catalog,recordResources,execute} as unknown as KanbanClient,records,recordConversations,catalog,recordResources,execute};
 }
@@ -96,12 +96,12 @@ it('searches decision and draft titles across pages while preserving other filte
     const records=Array.from({length:55},(_,index)=>({...record('r'+index),title:index===0?'Exact NeedLE title':'Other '+index,updatedAt:index+1}));
     const f=fixture(records);
     f.recordConversations.mockResolvedValue([{id:'draft-match',boardId:'board',sessionId:'native',state:'draft',createdAt:1,title:'Ｎｅｅｄｌｅ discussion'}] as never);
-    const unfiltered=(await decisionSnapshot(f.source,'board')).page!;
+    const unfiltered=(await decisionSnapshot(f.source,'board',{sort:'title-desc'})).page!;
     expect(unfiltered.items.some(row=>row.id==='r0')).toBe(false);
     const matches=(await decisionSnapshot(f.source,'board',{search:'needle'})).page!;
     expect(matches.decisionRows.map(row=>row.value.id).sort()).toEqual(['draft-match','r0']);
     expect((await decisionSnapshot(f.source,'board',{search:'needle',states:['running']})).page?.items.map(row=>row.id)).toEqual(['r0']);
-    await expect(decisionSnapshot(f.source,'board',{search:'needle',cursor:unfiltered.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
+    await expect(decisionSnapshot(f.source,'board',{search:'needle',sort:'title-desc',cursor:unfiltered.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
 });
 
 it('keeps recurring decisions and their drafts in the recurring view only', async () => {
@@ -143,6 +143,20 @@ it('orders by progress groups before slicing pages and uses numeric decision ref
     f.recordConversations.mockResolvedValue([]);
     const {page:first}=await decisionSnapshot(f.source,'board');
     const {page:next}=await decisionSnapshot(f.source,'board',{cursor:first!.nextCursor});
-    expect(first!.decisionRows.map(row=>row.value.id)).toEqual(blocked.map(row=>row.id).reverse());
-    expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-10','pending-9','planning','cancelled','failed','completed']);
+    expect(first!.decisionRows.map(row=>row.value.id)).toEqual(blocked.map(row=>row.id));
+    expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-9','pending-10','planning','cancelled','failed','completed']);
+});
+
+it('sorts segmented IDs across record service pages before slicing the decision table',async()=>{
+    const pending=Array.from({length:51},(_,i)=>({...record('pending-'+i),number:'3-'+(i+1),progress:{state:'running' as const,lastActivityAt:2}}));
+    const terminal=['3-9','3-10'].map(number=>({...record('done-'+number),number,progress:{state:'completed' as const,lastActivityAt:2}}));
+    const f=fixture();f.recordConversations.mockResolvedValue([]);
+    f.records.mockImplementation(async (_board,query)=> query?.cursor
+        ? {revision:1,total:53,items:[pending[0],...terminal]}
+        : {revision:1,total:53,items:pending.slice(1).reverse(),nextCursor:'records-next'});
+    const first=(await decisionSnapshot(f.source,'board')).page!;
+    const second=(await decisionSnapshot(f.source,'board',{cursor:first.nextCursor})).page!;
+    expect([...first.items,...second.items].map(row=>row.id)).toEqual([...pending,...terminal.reverse()].map(row=>row.id));
+    const explicit=(await decisionSnapshot(f.source,'board',{sort:'title-desc'})).page!;
+    expect(explicit.items[0].id).toBe('pending-50');
 });
