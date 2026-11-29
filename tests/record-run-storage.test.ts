@@ -105,3 +105,16 @@ it('appends recurring runs independently and pages their chronological index wit
  const reopened=new KanbanAutomationJournal(f.fs,{directory:'/runtime'});await reopened.open();expect((await reopened.runHistoryPage('source','decision',20)).items.map(row=>row.id)).toEqual(ids.slice(0,20));
  expect(await reopened.findForBoard('record-runs:','source',()=>true)).toHaveLength(1);
 });
+it('migrates active conversations into their board index and removes them when cleared',async()=>{
+ const f=await fixture([]),seq=f.fs.meta.seq!,directory='/runtime';
+ await seq.setEntry(directory+'/automation-board-index.seq','version','1');
+ for(const [id,boardId,clearedAt] of [['old','source',undefined],['other','other',undefined],['cleared','source',1]]) {
+  await seq.setEntry(directory+'/automation.seq','record-conversation:'+id,JSON.stringify({id,boardId,clearedAt}));
+ }
+ await f.journal.open();
+ const rows=()=>f.journal.findForBoard('record-conversation:','source',()=>true);
+ expect((await rows()).map(row=>row.key)).toEqual(['record-conversation:old']);
+ await f.journal.update<{id:string;boardId:string;clearedAt?:number}>('record-conversation:old',row=>({...row!,clearedAt:2}));
+ expect(await rows()).toEqual([]);
+ expect((await f.journal.findForBoard('record-conversation:','other',()=>true)).map(row=>row.key)).toEqual(['record-conversation:other']);
+});

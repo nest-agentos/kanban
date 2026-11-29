@@ -1,6 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {createVFS,MemoryBackend} from '@nestos/vfs-core';
-import {KanbanAutomationJournal,finishReviewCleanup,registerReviewCleanup,reviewCleanupKey,type ReviewCleanup} from '@nestos/kanban/integration';
+import {KanbanAutomationJournal,finishReviewCleanup,registerReviewCleanup,requestReviewCleanupRetry,reviewCleanupKey,type ReviewCleanup} from '@nestos/kanban/integration';
 const closes:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0))await close();});
 async function fixture(){
@@ -76,4 +76,19 @@ it('records the intent before running cleanup and resumes that intent',async()=>
  expect(f.cleanup).not.toHaveBeenCalled();
  expect(await finishReviewCleanup(f,'board','item','merge')).toBe(true);
  expect(f.cleanup).toHaveBeenCalledWith('board','item',intent!.operationId);
+});
+
+it('registers one scoped cleanup retry receipt and never repeats its work after losing the reply',async()=>{
+ const f=await fixture(),key=reviewCleanupKey('board','item','scope');
+ await f.journal.update<ReviewCleanup>(key,()=>({runId:'merge',operationId:'first-attempt',attempt:0,state:'failed',retryFresh:true}));
+ await requestReviewCleanupRetry(f,'board','item','merge','retry','digest');
+ const registered=await f.journal.get<ReviewCleanup>(key);
+ expect(registered).toMatchObject({attempt:1,state:'running',retryReceipts:{retry:'digest'}});
+ expect(registered?.operationId).not.toBe('first-attempt');
+ await expect(finishReviewCleanup(f,'board','item','merge')).resolves.toBe(true);
+ await requestReviewCleanupRetry(f,'board','item','merge','retry','digest');
+ await expect(requestReviewCleanupRetry(f,'board','item','merge','retry','different')).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'});
+ expect(await f.journal.get(key)).toMatchObject({attempt:1,state:'succeeded',retryReceipts:{retry:'digest'}});
+ expect(f.cleanup).toHaveBeenCalledOnce();
+ expect(f.log).toHaveBeenCalledWith(expect.objectContaining({stage:'operation.cleanup.retry',operationId:'retry',result:'failure',code:'IDEMPOTENCY_CONFLICT'}));
 });

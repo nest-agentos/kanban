@@ -1,9 +1,31 @@
 import {sha256HexSync} from '../utils';
+import {requireValue} from '../rules';
 import {safeCode} from './diagnostics';
 import type {KanbanAutomationJournal} from './automation-journal';
 export interface ReviewCleanupPorts {scopeId?:string;retryCleanup?(code:string):boolean;journal:KanbanAutomationJournal;cleanup?(board:string,item:string,id:string):Promise<boolean>;cleanupReview?(input:ReviewCleanup&{boardId:string;itemId:string;scopeId?:string}):Promise<void>;log(event:{operationId:string;stage:string;result:'success'|'failure';code?:string;durationMs:number}):void}
-export interface ReviewCleanup {runId:string;operationId:string;attempt:number;state:'running'|'succeeded'|'failed';code?:string;retryFresh?:boolean;retryAt?:number;reviewState?:'pending'|'reviewed';reviewCode?:string;reviewOperationId?:string}
+export interface ReviewCleanup {runId:string;operationId:string;attempt:number;state:'running'|'succeeded'|'failed';code?:string;retryFresh?:boolean;retryAt?:number;reviewState?:'pending'|'reviewed';reviewCode?:string;reviewOperationId?:string;retryReceipts?:Record<string,string>}
 export const reviewCleanupKey=(board:string,item:string,scopeId?:string)=>'review-cleanup:'+JSON.stringify(scopeId?[board,item,scopeId]:[board,item]);
+/** Persist the confirmed request before attempting cleanup, so a lost reply can only replay its receipt. */
+export async function requestReviewCleanupRetry(options:ReviewCleanupPorts,board:string,item:string,runId:string,requestId:string,digest:string):Promise<void> {
+    const started=Date.now(),key=reviewCleanupKey(board,item,options.scopeId);
+    try {
+        await options.journal.update<ReviewCleanup>(key,old=>{
+            requireValue(old?.runId===runId,'OPERATION_PREREQUISITE_REQUIRED');
+            const receipt=old.retryReceipts?.[requestId];
+            if(receipt){requireValue(receipt===digest,'IDEMPOTENCY_CONFLICT');return old;}
+            requireValue(old.state==='failed','OPERATION_CLEANUP_NOT_RETRYABLE');
+            requireValue(Object.keys(old.retryReceipts??{}).length<64,'OPERATION_HISTORY_LIMIT');
+            const attempt=old.attempt+(old.retryFresh?1:0);
+            return {...old,attempt,operationId:attempt===old.attempt?old.operationId:cleanupId(board,item,runId,attempt),
+                state:'running',code:undefined,retryAt:undefined,retryFresh:undefined,retryReceipts:{...old.retryReceipts,[requestId]:digest}};
+        });
+        options.log({operationId:requestId,stage:'operation.cleanup.retry',result:'success',durationMs:Date.now()-started});
+    } catch(error) {
+        options.log({operationId:requestId,stage:'operation.cleanup.retry',result:'failure',code:safeCode(error,'OPERATION_CLEANUP_FAILED'),durationMs:Date.now()-started});
+        throw error;
+    }
+}
+
 /** Cleanup is owned by the successful delivery, not by a view or an automatic scan ID. */
 export async function finishReviewCleanup(options:ReviewCleanupPorts,board:string,item:string,runId:string,retry=false):Promise<boolean> {
     if(!options.cleanup)return true;
@@ -17,7 +39,7 @@ export async function finishReviewCleanup(options:ReviewCleanupPorts,board:strin
     if(previous?.runId===runId&&previous.state==='failed'&&!retry)return false;
     const attempt=previous?.runId===runId?previous.attempt+(retry&&previous.retryFresh?1:0):0;
     const operationId=previous?.runId===runId&&previous.attempt===attempt?previous.operationId:cleanupId(board,item,runId,attempt);
-    await options.journal.update<ReviewCleanup>(key,()=>({runId,operationId,attempt,state:'running',...(previous?.reviewState==='reviewed'?{reviewState:'reviewed' as const,reviewOperationId:previous.reviewOperationId??previous.operationId}:{})}));
+    await options.journal.update<ReviewCleanup>(key,()=>({runId,operationId,attempt,state:'running',...(previous?.runId===runId?{retryReceipts:previous.retryReceipts}:{}),...(previous?.reviewState==='reviewed'?{reviewState:'reviewed' as const,reviewOperationId:previous.reviewOperationId??previous.operationId}:{})}));
     const started=Date.now();
     try {
         const done=await options.cleanup(board,item,operationId);

@@ -8,7 +8,9 @@ const key=(state:State)=>deliveryKey(state.boardId,state.itemId,state.scopeId);
 export async function refreshAutomaticAnalysis(options:Options,state:State,steps:string[]):Promise<State|undefined> {
     const action=steps[state.step],index=steps.indexOf(options.policy.refreshAction);
     if(state.manualAfter||index<0||!options.policy.refreshableActions.includes(action)||state.code&&!options.policy.refreshCodes.includes(state.code)||!options.active())return;
-    const started=Date.now(),proof=await options.reanalysis?.(state.boardId,state.itemId,state.requests[action]?.operationId);if(!proof)return;
+    const started=Date.now(),previous=state.requests[action]?.operationId;
+    const observeApproval=!!options.scopeId&&action!==options.policy.refreshAction&&state.reportedBoundary===action&&!state.code&&!previous;
+    const proof=await readReanalysisProof(options,state,previous,observeApproval,started);if(!proof)return;
     if(state.revisionEpoch===proof.revision)return state;
     await options.journal.update('automatic-reanalysis-history:'+state.id+':'+proof.revision,old=>old??state);
     const next=await options.journal.update<State>(key(state),old=>{
@@ -18,6 +20,15 @@ export async function refreshAutomaticAnalysis(options:Options,state:State,steps
     });
     options.journal.diagnostic({operationId:state.id,boardId:state.boardId,itemId:state.itemId,stage:'automatic.analysis.refresh',result:'success',durationMs:Date.now()-started});
     return next;
+}
+
+async function readReanalysisProof(options:Options,state:State,previous:string|undefined,observeApproval:boolean,started:number) {
+    try{return observeApproval?await options.reanalysis?.(state.boardId,state.itemId,previous,true):await options.reanalysis?.(state.boardId,state.itemId,previous);}
+    catch(error){
+        if(!observeApproval)throw error;
+        options.journal.diagnostic({operationId:state.id,boardId:state.boardId,itemId:state.itemId,stage:'automatic.analysis.observe',result:'failure',
+            code:safeCode(error,'AUTOMATIC_ANALYSIS_OBSERVATION_FAILED'),durationMs:Date.now()-started});
+    }
 }
 
 export async function recordAutomaticFailure(options:Options,state:State,error:unknown,steps:string[]):Promise<void> {

@@ -174,7 +174,7 @@ class RecordConversations {
     private view(saved:SavedRecordConversation):KanbanRecordConversation {
         return {...publicView(saved),...(this.harnessSelectionEditable(saved)?{harnessSelectionEditable:true}:{})};
     }
-    recordConversations=async(boardId:string)=>{await this.options.service.read(boardId);return (await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>value.boardId===boardId&&value.clearedAt===undefined)).map(row=>this.view(row.value));};
+    recordConversations=async(boardId:string)=>{await this.options.service.read(boardId);return (await this.options.journal.findForBoard<SavedRecordConversation>('record-conversation:',boardId,value=>value.boardId===boardId&&value.clearedAt===undefined)).map(row=>this.view(row.value));};
     scan=async()=>{
         for(const row of await this.options.journal.find<SavedRecordConversation>('record-conversation:',value=>!!value.binding&&value.clearedAt===undefined)) {
             if(!this.active())return;

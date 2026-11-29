@@ -1,4 +1,4 @@
-import {deliveryKey as key,deliverySteps as actions,deliveryComplete as settledDelivery,deliveryNeedsTarget,deliveryStatus,reportDelivery} from './automatic-delivery-state';
+import {deliveryKey as key,deliverySteps as actions,deliveryComplete as settledDelivery,deliveryNeedsTarget,deliveryNeedsAuthority,deliveryStatus,reportDelivery} from './automatic-delivery-state';
 import type {AutomaticDeliveryState as State,AutomaticDeliveryOptions as Options} from './automatic-delivery-types';
 import {refreshAutomaticAnalysis,recordAutomaticFailure} from './automatic-reanalysis';
 import {selectDeliverySteps} from './delivery-policy';
@@ -58,9 +58,9 @@ async function prepareState(options:Options,board:KanbanBoard,item:KanbanItem,wo
     if(previous&&previous.executionId!==executionId){await options.journal.update('automatic-delivery-history:'+previous.id,old=>old??previous);await releaseDeliveryTarget(options,previous);}
     const state=await options.journal.update<State>(key(board.id,item.id,options.scopeId),old=>{
         const targetActions=old?.targetActions??options.policy.targetActions;
-        if(old?.executionId!==executionId)return {id,target,targetActions:options.policy.targetActions,ordering:plan?.ordering,scopeId:options.scopeId,boardId:board.id,itemId:item.id,executionId,step:0,steps:selected,manualAfter:plan?.manualAfter,manualOrder:plan?.steps,requests:{}};
+        if(old?.executionId!==executionId)return {id,target,targetActions:options.policy.targetActions,ordering:plan?.ordering,scopeId:options.scopeId,boardId:board.id,itemId:item.id,executionId,step:0,steps:selected,manualAfter:plan?.manualAfter,manualOrder:plan?.steps,manualActions:plan?.manualActions,requests:{}};
         const ordered=selectDeliverySteps(old.steps??options.policy.steps,options.policy.steps,old.ordering),changed=JSON.stringify(ordered)!==JSON.stringify(old.steps??options.policy.steps);
-        return {...old,targetActions,...(!old.target&&target?{target}:{}),...(!old.steps||changed?{steps:ordered,...(changed?{step:0}:{})}: {})};
+        return {...old,targetActions,manualActions:plan?.manualActions??old.manualActions,...(!old.target&&target?{target}:{}),...(!old.steps||changed?{steps:ordered,...(changed?{step:0}:{})}: {})};
     });
     if(previous&&!previous.targetActions&&state.targetActions)options.journal.diagnostic({operationId:state.id,boardId:board.id,itemId:item.id,
         stage:'automatic.target.policy-migrate',result:'success',count:state.targetActions.length,durationMs:0});
@@ -77,8 +77,8 @@ async function scanItem(options:Options,board:KanbanBoard,item:KanbanItem,workfl
         state=await refreshAutomaticAnalysis(options,state,actions(state))??state;
         if(state.code&&!(actions(state)[state.step]===options.policy.finalizeAction&&state.cleanupPrecondition)){
             state=await resumeConfirmedOperation(options,state);if(state.code){await releaseBlockedDeliveryTarget(options,state);return;}}
-        if(!deliveryNeedsTarget(state)||state.manualAfter&&state.step>actions(state).indexOf(state.manualAfter))await releaseDeliveryTarget(options,state);
-        else if(!await claimDeliveryTarget(options,state)){if(!state.waitingForTarget)await options.journal.update<State>(key(board.id,item.id,options.scopeId),old=>({...old!,waitingForTarget:true}));return;}
+        if(!deliveryNeedsTarget(state))await releaseDeliveryTarget(options,state);
+        else if(!deliveryNeedsAuthority(state)&&!await claimDeliveryTarget(options,state)){if(!state.waitingForTarget)await options.journal.update<State>(key(board.id,item.id,options.scopeId),old=>({...old!,waitingForTarget:true}));return;}
         if(state.waitingForTarget)state=await options.journal.update<State>(key(board.id,item.id,options.scopeId),old=>({...old!,waitingForTarget:false}));
         const manualOrder=state.manualAfter?(await options.plan?.(board,item))?.steps:undefined;
         await advance(options,state,manualOrder);
@@ -132,7 +132,8 @@ async function advance(options:Options,state:State,manualOrder?:string[]) {
     if(entry?.state==='succeeded'&&(entry.runId||action===options.policy.handoffAction)){
         await options.journal.update<State>(storageKey,old=>({...old!,step:old!.step+1,...(entry.runId!==id?{resolvedBy:entry.runId}:{})}));return;
     }
-    if(state.manualAfter&&(manualOrder??actions(state)).indexOf(action)>(manualOrder??actions(state)).indexOf(state.manualAfter)) {
+    if(deliveryNeedsAuthority({...state,manualOrder:manualOrder??state.manualOrder})) {
+        if(entry?.progress||['running','unknown','cancelling'].includes(entry?.state??''))return;
         await releaseDeliveryTarget(options,state);
         if(state.reportedBoundary!==action){const waiting=await options.journal.update<State>(storageKey,old=>({...old!,reportedBoundary:action}));await reportDelivery(options,waiting);}
         return;
@@ -157,7 +158,7 @@ export async function automaticDeliveryStatus(journal:KanbanAutomationJournal,bo
     return deliveryStatus({...state,steps:state.steps??legacySteps});
 }
 /** Read existing finalization facts in one snapshot without advancing work. */
-export async function automaticDeliveryStatuses(journal:KanbanAutomationJournal,targets:Array<{boardId:string;itemId:string}>,legacySteps:string[]=[]){
-    const states=await journal.getMany<State>(targets.map(target=>key(target.boardId,target.itemId)));
+export async function automaticDeliveryStatuses(journal:KanbanAutomationJournal,targets:Array<{boardId:string;itemId:string;scopeId?:string}>,legacySteps:string[]=[]){
+    const states=await journal.getMany<State>(targets.map(target=>key(target.boardId,target.itemId,target.scopeId)));
     return states.map(state=>state?deliveryStatus({...state,steps:state.steps??legacySteps}):undefined);
 }

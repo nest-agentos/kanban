@@ -40,9 +40,10 @@ const mergeAdmissionKey=(id:string)=>'review-merge-not-started:'+id;
 
 
 /** Only retired analysis or a proven unstarted merge may receive a new analysis identity. */
-export async function prepareAutomaticReanalysis<ReviewJob extends AnalysisReviewJob>(options:ReviewAnalysisPorts<ReviewJob>,boardId:string,itemId:string,previousId?:string):Promise<{revision:string}|undefined> {
+export async function prepareAutomaticReanalysis<ReviewJob extends AnalysisReviewJob>(options:ReviewAnalysisPorts<ReviewJob>,boardId:string,itemId:string,previousId?:string,observeApproval=false):Promise<{revision:string}|undefined> {
     const settings=await options.journal.get<ReviewSettings>(reviewKey(boardId,itemId,options.scopeId));if(!settings)return;
-    if(!settings.invalidatedAnalysis){
+    const observe=observeApproval&&!previousId&&!settings.invalidatedAnalysis;
+    if(!settings.invalidatedAnalysis&&!observe){
         const previous=previousId?await options.journal.get<ReviewJob>(jobKey(previousId)):undefined;
         if(previous?.action!==options.policy.analysisAction||previous.phase!=='settled'||previous.code!==options.policy.staleCode)return;
     }
@@ -51,18 +52,23 @@ export async function prepareAutomaticReanalysis<ReviewJob extends AnalysisRevie
     const jobs=rows as ReviewJob[],analysis=jobs.filter(row=>row.action===options.policy.analysisAction).at(-1);if(!analysis)return;
     const stale=settings.invalidatedAnalysis?.id===analysis.id&&options.policy.refreshCodes.includes(settings.invalidatedAnalysis.code)
         ||analysis.state==='failed'&&analysis.code===options.policy.staleCode;
-    if(!stale||!await unstartedMerge(options,analysis,jobs,previousId))return;
+    if((!stale&&!(observe&&analysis.state==='succeeded'))||!await unstartedMerge(options,analysis,jobs,previousId))return;
     const board=await options.service.read(boardId),{item}=await options.service.item(boardId,itemId);
     const plan=await options.deliveryPlan?.(board,item);if(plan?.manualAfter)return;
     const actual=await options.adapter.snapshot(board,item);
     const beforeAnalysis=plan?.steps.slice(0,plan.steps.indexOf(options.policy.analysisAction))??options.policy.initialPrerequisites;
     if(actual.sourceVersion!==analysis.snapshot.sourceVersion&&beforeAnalysis.some(action=>jobs.some(job=>job.action===action&&job.state==='succeeded')))return;
+    if(!stale){
+        if(actual.version===analysis.snapshot.version)return;
+        const code=actual.sourceVersion!==analysis.snapshot.sourceVersion?options.policy.sourceChangedCode:options.policy.targetChangedCode;
+        await invalidateReviewAnalysis(options,boardId,itemId,analysis.id,code,analysis.id);
+    }
     return {revision:sha256HexSync(JSON.stringify([options.scopeId,analysis.id,actual.version])).slice(0,16)};
 }
 async function unstartedMerge<ReviewJob extends AnalysisReviewJob>(options:ReviewAnalysisPorts<ReviewJob>,analysis:ReviewJob,jobs:ReviewJob[],previousId?:string):Promise<boolean> {
-    const previous=previousId?await options.journal.get<ReviewJob>(jobKey(previousId)):undefined;
     const later=jobs.slice(jobs.indexOf(analysis)+1).filter(row=>row.action===options.policy.integrationAction);
-    if(later.some(row=>row.id!==previousId))return false;
+    const previous=previousId?await options.journal.get<ReviewJob>(jobKey(previousId)):later.at(-1);
+    if(later.some(row=>row.id!==previous?.id))return false;
     if(!previous)return true;
     if(previous.boardId!==analysis.boardId||previous.itemId!==analysis.itemId||previous.scopeId!==analysis.scopeId)return false;
     if(previous.action===options.policy.analysisAction)return previous.id===analysis.id&&previous.phase==='settled'&&previous.state==='failed'&&previous.code===options.policy.staleCode;

@@ -10,7 +10,7 @@ import {sha256HexSync} from '../utils';
 import type {KanbanArtifactRef} from '../contracts';
 import {requireValue} from '../rules';
 
-import {boardIndexPrefix, boardIndexKeys, migrateBoardIndex, updateBoardIndex} from './automation-board-index';
+import {boardIndexVersion, boardIndexPrefix, boardIndexKeys, migrateBoardIndex, updateBoardIndex} from './automation-board-index';
 
 export class KanbanAutomationJournal {
     private readonly writes = new Set<Promise<unknown>>();
@@ -32,7 +32,7 @@ export class KanbanAutomationJournal {
             try {await this.fs.driver.createFile({parentPath: this.directory, name, type: 'seqfile', recursive: true});}
             catch (error) {if ((error as {code?: string}).code !== 'EEXIST') throw error;}
         }
-        if (await this.fs.meta.seq!.getEntry(this.indexPath, 'version') !== '1')
+        if (await this.fs.meta.seq!.getEntry(this.indexPath, 'version') !== boardIndexVersion)
             await this.fs.meta.seq!.transaction!(tx => migrateBoardIndex(tx, this.path, this.indexPath, event => this.diagnostic(event),(key,raw)=>this.decode(key,raw,tx)));
         if(await this.fs.meta.seq!.getEntry(this.runsPath,'version')!=='1')
             await this.migrateRuns();

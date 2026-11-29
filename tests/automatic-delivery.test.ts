@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {createVFS,MemoryBackend} from '@nestos/vfs-core';
 import {KanbanAutomationJournal} from '@nestos/kanban/integration';
-import {automaticDelivery} from '@nestos/kanban/integration';
+import {automaticDelivery,automaticDeliveryStatus,automaticDeliveryStatuses} from '@nestos/kanban/integration';
 const closes:Array<()=>Promise<void>>=[];afterEach(async()=>{for(const close of closes.splice(0))await close();});
 it('advances host-defined actions without built-in development stages',async()=>{
  const f=await fixture(),steps=['inspect','store','approve','compare','apply','release'];
@@ -285,4 +285,30 @@ it('releases proven preparation failures without reacquiring the target on later
  expect(f.run.mock.calls.map(row=>row[1].itemId)).toEqual(['next']);
  expect(await f.journal.get(storageKey)).toMatchObject({code:'PREPARATION_FAILED',step:0});
  expect(await f.journal.get('automatic-target:'+JSON.stringify('project'))).toMatchObject({itemId:'next'});
+});
+
+it('waits only for explicitly gated stages and resumes automatically from their verified receipts',async()=>{
+ const f=await fixture();
+ f.options.plan=async()=>({steps:f.options.policy.steps,manualActions:['deploy','accept']});
+ const scan=()=>automaticDelivery(f.options).scan();
+ await scan();await scan();await scan();
+ expect(f.run.mock.calls.map(([,request])=>request.action)).toEqual(['build']);
+ expect(await automaticDeliveryStatus(f.journal,'b','task')).toMatchObject({state:'waiting-confirmation',stage:'deploy'});
+ f.jobs.set('deploy',{id:'deploy',state:'succeeded',runId:'manual-deploy'});
+ await scan();await scan();
+ expect(await automaticDeliveryStatus(f.journal,'b','task')).toMatchObject({state:'waiting-confirmation',stage:'accept'});
+ f.jobs.set('accept',{id:'accept',state:'succeeded',runId:'manual-accept'});
+ for(let n=0;n<7;n++)await scan();
+ expect(f.run.mock.calls.map(([,request])=>request.action)).toEqual(['build','analyze','merge']);
+ expect(f.options.cleanup).toHaveBeenCalledOnce();
+});
+
+it('reads different scopes of the same task in one batch without falling back to another scope',async()=>{
+ const f=await fixture();
+ const boardId='b',itemId='task',key=(scopeId:string)=>'automatic-delivery:'+JSON.stringify([boardId,itemId,scopeId]);
+ for(const [scopeId,step] of [['one',0],['two',1]])await f.journal.update(key(scopeId as string),()=>({step,steps:['build','merge'],requests:{}}));
+ const batch=vi.spyOn(f.journal,'getMany');
+ expect(await automaticDeliveryStatuses(f.journal,['one','missing','two'].map(scopeId=>({boardId,itemId,scopeId}))))
+    .toEqual([expect.objectContaining({stage:'build'}),undefined,expect.objectContaining({stage:'merge'})]);
+ expect(batch).toHaveBeenCalledOnce();
 });
