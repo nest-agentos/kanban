@@ -41,6 +41,11 @@ function checkpoints(input:CollaborationCommit):Array<{key:string;change(previou
     return rows;
 }
 export interface RepairResumption {commitId?:string;fixId:string;boardId:string;itemId:string;done:boolean}
+export async function collaborationCommitted(journal:KanbanAutomationJournal,id:string,boardId:string,itemId:string):Promise<boolean>{
+    const intent=await journal.get<Intent>('collaboration-commit:'+id);
+    if(!intent||intent.input.boardId!==boardId||intent.input.itemId!==itemId)return false;
+    return intent.phase==='committed'||intent.phase==='delivered'||(await journal.get<{done?:boolean}>(intent.input.commandKey))?.done===true;
+}
 /** Domain eligibility is shared; the host supplies current execution and version evidence. */
 export async function resumeCollaborationRepairs(service:KanbanClient,journal:KanbanAutomationJournal,active:()=>boolean,resume:(boardId:string,item:KanbanItem,operationId:string)=>Promise<void>):Promise<void>{
     for(const {key,value}of await journal.find<RepairResumption>('repair-resumption:',row=>!row.done)){

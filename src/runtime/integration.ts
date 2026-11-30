@@ -44,7 +44,7 @@ export type {SavedRecordConversation,RecordConversationPort,KanbanRecordConversa
 
 export {createTaskRestart} from './task-restart';
 export {validateCoordinationResult,compileCoordinationProposal,itemWithinRoots,itemsWithinRoots,type CoordinationResult,type CoordinationProposalPolicy} from './coordination-rules';
-export {commitCollaboration,resumeCollaborationRepairs,type RepairResumption,type CollaborationCommit} from './collaboration-commit';
+export {collaborationCommitted,commitCollaboration,resumeCollaborationRepairs,type RepairResumption,type CollaborationCommit} from './collaboration-commit';
 export {reserveJournalResource,releaseJournalResource} from './resource-reservation';
 export {confirmRecordExecution,advanceRecordCancellation} from './record-confirmation';
 export {findRetainedExecution,validateDecisionSource,taskRecoveryEligibility,activeRecoveryIssueIds,type KanbanRecoveryEvidence} from './task-recovery-policy';

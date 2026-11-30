@@ -7,7 +7,7 @@ export type KanbanDecisionRow={kind:'record';value:KanbanRecordSummary;conversat
 export const decisionSorts=['title-asc','title-desc','activity-desc','activity-asc','created-desc','created-asc','progress-asc','progress-desc','project-asc','project-desc','attention','priority'] as const;
 export type DecisionSort=typeof decisionSorts[number];
 export const DEFAULT_DECISION_SORT:DecisionSort='priority';
-export const decisionFilterStates=['attention','waiting','running','completed','needs-action','checking','failed','draft','cancelling','cancelled','rejected','superseded'] as const;
+export const decisionFilterStates=['attention','waiting','running','waiting-verification','completed','needs-action','checking','failed','draft','cancelling','cancelled','rejected','superseded'] as const;
 export type DecisionFilterState=typeof decisionFilterStates[number];
 export const DECISION_SEARCH_LIMIT=160;
 export interface KanbanDecisionFilters {search?:string;resources?:KanbanExternalReference[];states?:DecisionFilterState[];includeArchived?:boolean;attentionOnly?:boolean;}

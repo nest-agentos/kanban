@@ -13,7 +13,7 @@ export interface KanbanTaskControl {
 }
 export interface KanbanTaskIssue {id: string; attemptId: string; type: 'clarification' | 'error'; summary?:string; handler?:'self'|'parent'; resolvedBy?: string}
 export type KanbanTaskPhase = 'waiting-start' | 'analyzing' | 'queued' | 'waiting-dependency' | 'preparing' | 'running'
-    | 'cancelling' | 'pausing' | 'paused' | 'resuming' | 'waiting-input' | 'error' | 'review' | 'completed' | 'cancelled' | 'unknown';
+    | 'cancelling' | 'pausing' | 'paused' | 'resuming' | 'waiting-input' | 'error' | 'review' | 'completed' | 'cancelled' | 'unknown' | 'waiting-verification';
 export interface KanbanTaskProjection {
     blockingChild?:{id:string;title?:string};
     completion?: 'accepted' | 'waived' | 'mixed' | 'children';

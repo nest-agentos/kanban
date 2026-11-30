@@ -21,6 +21,7 @@ import {scanTaskControls} from './task-controls';
 import {verifyRuntimeLifecycle,runtimeLifecycle} from './runtime-lifecycle';
 import type {KanbanRuntimeOptions,KanbanRuntimeContext,KanbanRuntimeExtension} from './runtime-ports';
 import type {KanbanActor} from '../contracts';
+import {kanbanTaskType} from '../contracts';
 
 /** One entry point owns durable coordination; the host supplies I/O and authorization. */
 export async function assembleKanbanRuntime(options:KanbanRuntimeOptions) {
@@ -49,15 +50,23 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
     const {service,journal,workLog}=context,directory=options.directory??'/kanban';
     const restarts=createTaskRestart({service,journal,assertIdle:options.assertRestartIdle});
     const capabilities:Partial<import('../contracts').KanbanClient>=Object.assign({},...extensions.map(extension=>extension.capabilities));
-    const records=options.resources?createRecordExecution({service,journal,store:context.store,recurringAutomation:options.recurringAutomation,dependencyRecords:async board=>(await client.records(board,{kind:'decision',includeArchived:true,limit:200})).items,dismissAttention:(board,request):Promise<void>=>dismissRecordAttention(client,journal,board,request),archiveSession:options.archiveSession,archiveItemResources:async(board,item,operation)=>{for(const extension of extensions)await extension.archiveItemResources?.(board,item,operation);},resources:options.resources,requiresItemResource:options.requiresItemResource,planningSession:capabilities.planningSession,projectManagementTask:async(board,item,task)=>{
+    const projectManagementTask=async(board:string,item:string,task:import('../contracts').KanbanTaskProjection)=>{
         for(const extension of extensions)if(extension.projectManagementTask)task=await extension.projectManagementTask(board,item,task);
         return task;
+    };
+    const records=options.resources?createRecordExecution({service,journal,store:context.store,recurringAutomation:options.recurringAutomation,dependencyRecords:async board=>(await client.records(board,{kind:'decision',includeArchived:true,limit:200})).items,dismissAttention:(board,request):Promise<void>=>dismissRecordAttention(client,journal,board,request),archiveSession:options.archiveSession,archiveItemResources:async(board,item,operation)=>{for(const extension of extensions)await extension.archiveItemResources?.(board,item,operation);},resources:options.resources,requiresItemResource:options.requiresItemResource,planningSession:capabilities.planningSession,projectManagementTask:async(board,item,task)=>{
+        return projectManagementTask(board,item,task);
     },log:options.log??(()=>{})}):undefined;
     const recordApi=records?{itemResources:records.itemResources,recordDelivery:records.recordDelivery,recordResources:records.recordResources,runRecord:records.runRecord,controlRecord:records.controlRecord,recordSessions:records.recordSessions}:undefined;
     const archival=recordArchival(service,journal,options.log??(()=>{}),board=>client.records(board,{kind:'decision',includeArchived:true,limit:200}));
     const automation=options.automation?createKanbanAutomation({...options.automation,...context,
         directory:directory+'/automation',log:options.log??(()=>{})}):undefined;
     const client:import('../contracts').KanbanClient={...service,...capabilities,decisionSnapshot:(board,query)=>decisionSnapshot(client,board,query,options.log),taskSnapshot:(board,item,request)=>taskSnapshot(client,board,item,options.log,request),previewTaskRestart:restarts.previewTaskRestart,restartTask:restarts.restartTask,
+        item:async(board,id)=>{
+            const detail=await service.item(board,id);
+            return detail.task&&!detail.archive&&kanbanTaskType(detail.item)==='coordination'
+                ?{...detail,task:await projectManagementTask(board,id,detail.task)}:detail;
+        },
         ...(records?{...recordApi,recordExecutionPage:records.recordExecutionPage,recordExecutions:async(board:string,id:string,query?:{includeManagementTasks?:boolean})=>(await workLog.record(service,board,id)).kind==='decision'?records.recordExecutions(board,id,query):[]}:{}),
         archiveRecords:archival.archiveRecords,
         controlRecord:async(board,request)=>{if(request.action==='archive')return archival.archive(board,request);if(!records){

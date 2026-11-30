@@ -5,7 +5,8 @@ export async function validateDecisionDependencies(service:Pick<KanbanClient,'re
     requireValue(Array.isArray(dependencies)&&dependencies.length<=16,'DECISION_DEPENDENCIES_INVALID');
     const root=JSON.stringify([board,id]),records=new Map<string,KanbanProjectRecord>(),path=new Set([root]);let visits=0;
     async function visit(ref:KanbanDecisionDependency):Promise<void> {
-        requireValue(ref&&typeof ref.boardId==='string'&&typeof ref.recordId==='string','DECISION_DEPENDENCIES_INVALID');
+        requireValue(ref&&typeof ref.boardId==='string'&&typeof ref.recordId==='string'
+            &&(ref.requires===undefined||ref.requires==='source'||ref.requires==='verification'),'DECISION_DEPENDENCIES_INVALID');
         const key=JSON.stringify([ref.boardId,ref.recordId]);requireValue(!path.has(key),'DECISION_DEPENDENCY_CYCLE');
         if(records.has(key))return;requireValue(++visits<=200&&path.size<=32,'DECISION_DEPENDENCY_LIMIT');
         const record=await service.record(ref.boardId,ref.recordId);
@@ -19,8 +20,17 @@ export async function decisionDependencyStates(dependencies:KanbanDecisionDepend
     const pages=new Map<string,Promise<KanbanRecordSummary[]>>();
     return Promise.all(dependencies.map(async ref=>{
         let page=pages.get(ref.boardId);if(!page){page=read(ref.boardId);pages.set(ref.boardId,page);}
-        const record=(await page).find(row=>row.id===ref.recordId),state=!record||record.kind!=='decision'||record.status!=='confirmed'||record.deletedAt!==undefined?'unavailable'
-            :record.progress?.state==='completed'&&!record.progress.followUps?.length?'completed':'waiting';
+        const record=(await page).find(row=>row.id===ref.recordId);
+        const state=!record||record.kind!=='decision'||record.status!=='confirmed'||record.deletedAt!==undefined?'unavailable'
+            :dependencyComplete(record,ref.requires)?'completed':'waiting';
         return {...ref,title:record?.title??ref.title,state};
     }));
+}
+
+function dependencyComplete(record:KanbanRecordSummary,requires:KanbanDecisionDependency['requires']):boolean {
+    const progress=record.progress;
+    const completed=progress?.state==='completed'&&!progress.followUps?.length;
+    if(requires!=='verification')return !!(completed||progress?.sourceDelivered&&(requires==='source'||!progress.followUps?.length));
+    const policy=record.deliveryOptions??record;
+    return !!completed&&(progress?.runtimeVerified===true||policy.verificationLevel==='full'&&(policy.deliveryMode??'release')==='release');
 }

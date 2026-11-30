@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {compareDecisionRows} from '../src/contracts';
+import {compareDecisionRows,recordAttentionFingerprint} from '../src/contracts';
 import {compareSegmentedIdentifiers} from '../src/contracts/decision-sort';
 const record=(id:string,number:number,title:string)=>({kind:'record',value:{id,number,title,createdAt:1,updatedAt:1,status:'confirmed'}} as any);
 const draft=(id:string,title:string)=>({kind:'conversation',value:{id,title,createdAt:1,state:'draft',sessionId:'native'}} as any);
@@ -27,4 +27,17 @@ it('orders ended decisions together by descending number in the default list',()
   ended('active',1,'running'),ended('cancelled',10,'cancelled'),ended('new-completed',12,'completed')];
  expect(rows.sort((a,b)=>compareDecisionRows(a,b,'priority')).map(row=>row.value.id))
   .toEqual(['active','new-completed','failed','cancelled','old-completed']);
+});
+it('sorts drafts, reminders, acknowledged blockers, unfinished and ended decisions by group then number',()=>{
+ const row=(id:string,number:number,state:string,reason?:string)=>{
+  const base=record(id,number,id);
+  return {...base,value:{...base.value,progress:{state,reason,lastActivityAt:1}}};
+ };
+ const blocked=row('blocked',1,'needs-action','input-required');
+ blocked.value.attentionDismissal={fingerprint:recordAttentionFingerprint(blocked.value,[]),at:1};
+ const rows=[row('ended-2',2,'completed'),row('unfinished-2',2,'waiting'),blocked,row('reminder-12',12,'checking'),
+  row('saved-draft',20,'draft'),row('reminder-3',3,'needs-action'),row('unfinished-11',11,'running'),row('awaiting-verification',1,'waiting-verification'),
+  draft('draft-10','Draft'),row('ended-10',10,'cancelled'),draft('draft-2','Draft')];
+ expect(rows.sort((a,b)=>compareDecisionRows(a,b,'priority')).map(item=>item.value.id)).toEqual([
+  'saved-draft','draft-2','draft-10','reminder-3','reminder-12','blocked','unfinished-2','unfinished-11','awaiting-verification','ended-10','ended-2']);
 });

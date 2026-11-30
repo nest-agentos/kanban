@@ -11,16 +11,18 @@ export function decisionSort(value:unknown):DecisionSort {
 export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow,sort:DecisionSort,projectLabel?:(row:DecisionTableRow)=>string,collator=textCollator):number {
     if(sort==='priority'){
         const group=decisionGroup(left);
-        const order=compareSegmentedIdentifiers(identifier(left),identifier(right),collator);
+        const otherGroup=decisionGroup(right);
+        if(group!==otherGroup)return group-otherGroup;
+        const order=compareSegmentedIdentifiers(identifier(left)||left.value.id,identifier(right)||right.value.id,collator);
         const unnumbered=Number(left.kind==='conversation')-Number(right.kind==='conversation');
-        return group-decisionGroup(right)||unnumbered||(group===3?-order:order)||stableOrder(left,right);
+        return unnumbered||(group===5?-order:order)||stableOrder(left,right);
     }
     const byTitle=sort.startsWith('title-');
     const drafts=Number(right.kind==='conversation')-Number(left.kind==='conversation');
     if(byTitle&&drafts)return drafts;
     const activity=decisionRowState(right).lastActivityAt-decisionRowState(left).lastActivityAt;
     const created=right.value.createdAt-left.value.createdAt;
-    const states=['draft','waiting','running','needs-action','checking','failed','cancelling','cancelled','completed','rejected','superseded'];
+    const states=['draft','waiting','running','needs-action','checking','failed','cancelling','waiting-verification','cancelled','completed','rejected','superseded'];
     const progress=states.indexOf(decisionRowState(left).state)-states.indexOf(decisionRowState(right).state);
     const projects=sort.startsWith('project-')?collator.compare(projectLabel?.(left)??'',projectLabel?.(right)??''):0;
     // Every page belongs to one board; the shared visible reference prefix is constant.
@@ -36,11 +38,11 @@ export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow
 
 function decisionGroup(row:DecisionTableRow):number {
     const {state,reason}=decisionRowState(row);
-    if(['completed','cancelled','rejected','superseded'].includes(state)||state==='failed'&&row.kind==='record')return 3;
-    if(state==='draft'||reason==='confirm-decision'||reason==='awaiting-execution'
-        ||row.kind==='record'&&!reason&&(row.value.status==='draft'||state==='waiting'&&!row.value.progress&&!row.value.itemIds?.length))return 2;
-    if(['needs-action','failed','checking'].includes(state))return 0;
-    return 1;
+    if(state==='draft'||reason==='confirm-decision'||row.kind==='record'&&row.value.status==='draft')return 0;
+    if(['completed','cancelled','rejected','superseded'].includes(state)||state==='failed'&&row.kind==='record')return 5;
+    if(decisionRowPriority(row)===0)return 1;
+    if(['needs-action','failed','checking'].includes(state))return 2;
+    return state==='waiting-verification'?4:3;
 }
 
 /** Compare each numeric identifier segment as an integer, including values beyond Number precision. */

@@ -9,7 +9,7 @@ export interface KanbanAmendment {
 export interface KanbanRecordActivity {
     actor?: KanbanPrincipal; stage: string; result: 'success' | 'failure' | 'cancelled'; dispatchId?: string; code?: string; fields?: Record<string, string | number>;
 }
-export interface KanbanDecisionDependency {boardId:string;recordId:string;title?:string}
+export interface KanbanDecisionDependency {boardId:string;recordId:string;title?:string;requires?:'source'|'verification'}
 export interface KanbanProjectRecord {
     manualStart?:true;
     recurrence?:import('./recurrence').KanbanRecurrence;
@@ -49,11 +49,13 @@ export interface KanbanRecordProgress {
     participation?:{reason:'needs-action'|'running'|'management';targets:KanbanRecordParticipationTarget[]};
     stage?:'management'|'execution'|'finalization';
     tasks?:{management:import('./planning').KanbanProgress;execution:import('./planning').KanbanProgress};
-    state: 'draft' | 'waiting' | 'running' | 'needs-action' | 'failed' | 'completed' | 'checking' | 'cancelling' | 'cancelled' | 'rejected' | 'superseded';
+    state: 'draft' | 'waiting' | 'running' | 'needs-action' | 'failed' | 'completed' | 'checking' | 'cancelling' | 'cancelled' | 'rejected' | 'superseded' | 'waiting-verification';
     phase?: import('./task-state').KanbanTaskPhase | 'planning' | 'execution';
     completion?: import('./task-state').KanbanTaskProjection['completion']; groupIds?:string[];
     followUps?:Array<{boardId:string;itemId:string;state:'pending'|'blocked'|'unknown';phase:string;code?:string;requiresConfirmation?:boolean}>;
     reason?: string; boardId?:string; itemId?: string; sessionId?: string; lastActivityAt: number;
+    sourceDelivered?:boolean;
+    runtimeVerified?:boolean;
 }
 export interface KanbanRecordAttentionDismissal {fingerprint:string;operationId:string;actor:KanbanPrincipal;at:number}
 export type KanbanRecordSummary = Omit<KanbanProjectRecord, 'content' | 'rationale' | 'sources' | 'recurrenceFence'> & {recurrencePending?:number;attentionDismissal?:KanbanRecordAttentionDismissal;progress?:KanbanRecordProgress;sessionIds:string[];attention?:'waiting-input'|'error'|'review';attentionCode?:string;attentionItemId?:string;attentionTasks?:Array<{itemId:string;title:string;phase:'waiting-input'|'error'|'unknown';purpose:'planning'|'execution';sessionId?:string}>};
