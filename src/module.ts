@@ -85,7 +85,12 @@ class KanbanModule implements KanbanService {
         requireValue(state.board.deletedAt === undefined, 'BOARD_DELETED');
         if (request.command.type === 'delete-board') await this.options.verifyDeletion?.(structuredClone(state.board));
         if (request.command.type === 'settle-record-recurrence') requireValue(this.options.verifyLifecycle,'RECURRENCE_SETTLEMENT_UNCONFIRMED');
-        await this.options.verifyLifecycle?.(structuredClone(state.board), request.command);
+        if(this.options.verifyLifecycle){
+            const command=request.command;
+            const itemDispatches=command.type==='delete-item'
+                ?Object.values(state.workflow?.dispatches??{}).filter(row=>row.itemId===command.itemId):undefined;
+            await this.options.verifyLifecycle(structuredClone(state.board),command,structuredClone(itemDispatches));
+        }
         await this.verifyRelease(state.board, request.command);
         const verifyStage = request.command.type === 'observe-execution' && request.command.outcome === 'succeeded' ? 'observe'
             : request.command.type === 'accept-execution' && request.command.accept ? 'accept' : undefined;

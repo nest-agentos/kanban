@@ -35,7 +35,7 @@ export async function assembleKanbanRuntime(options:KanbanRuntimeOptions) {
     const createService=options.createService??createKanbanActivityModule;
     const serviceFor=(actor:KanbanActor)=>createService({...options,store,actor,
         referenceSystem:options.referenceSystem??defaultReferences.execution,
-        verifyLifecycle:async(board,command)=>{await verifyRuntimeLifecycle(command.type==='archive-record'?runtimeClient??service:service,journal,board,command);if(command.type==='commit-task-restart')await options.assertRestartIdle?.(board.id,command.affectedIds);await options.verifyLifecycle?.(board,command);},
+        verifyLifecycle:async(board,command,itemDispatches)=>{await verifyRuntimeLifecycle(command.type==='archive-record'?runtimeClient??service:service,journal,board,command,itemDispatches);if(command.type==='commit-task-restart')await options.assertRestartIdle?.(board.id,command.affectedIds);await options.verifyLifecycle?.(board,command);},
         verifyDeletion:async board=>{await verifyDeletion(board.id);await options.verifyDeletion?.(board);},
         onCommitted:async(id,source,now)=>{await workLog.synchronize(id,source);await options.onCommitted?.(id,source,now);}});
     const service=serviceFor(options.actor),context:KanbanRuntimeContext={fs,store,journal,workLog,service,serviceFor};

@@ -1,3 +1,5 @@
+import {verifyRuntimeLifecycle} from '../src/runtime/runtime-lifecycle';
+import {KanbanAutomationJournal} from '../src/runtime/automation-journal';
 import {withBoardDeletion} from '../src/runtime/board-deletion';
 import {afterEach, expect, it, vi} from 'vitest';
 import {createVFS, MemoryBackend} from '@nestos/vfs-core';
@@ -6,13 +8,13 @@ const closes: Array<() => Promise<void>> = [];
 afterEach(async () => {for (const close of closes.splice(0)) await close();});
 async function fixture() {
     const {manager} = await createVFS({rootBackend: new MemoryBackend()}); closes.push(() => manager.dispose());
-    const store = await SeqKanbanStore.open(await manager.openFileSystem('/'));
+    const fs=await manager.openFileSystem('/'),store = await SeqKanbanStore.open(fs);
     const verifyDeletion = vi.fn(async () => {}), options = {store, actor: {kind: 'human' as const, id: 'admin'}, authorize: async () => {}, log: vi.fn(), verifyDeletion};
     const service = createKanbanModule(options);
     await service.create({id: 'board', title: 'Board', scope: {kind: 'system'}, members: [{kind: 'human', id: 'admin', responsibility: 'Manage', roles: ['coordinator', 'worker']}], policy: {requireEstimate: false}});
     let index = 0;
     const run = async (command: KanbanCommand) => service.execute('board', {operationId: 'operation-' + ++index, expectedRevision: (await service.read('board')).revision, command});
-    return {service, store, options, verifyDeletion, run};
+    return {service, store, options, verifyDeletion, run,fs};
 }
 it('deletes the logical resource, persists audit and associations, and prevents resurrection after reopening', async () => {
     const f = await fixture();
@@ -54,4 +56,20 @@ it('allows exact operation cancellation through the public wrapper while its ori
   const cancel=wrapped.runItemOperation('board',{itemId:'task',operationId:'stop',action:'cancel',expectedRevision:'r',cancel:{runId:'start'}});
   await vi.waitFor(()=>expect(runItemOperation).toHaveBeenCalledTimes(2));await cancel;
  } finally {release();await original;}
+});
+
+it('verifies only the target session on a single-item delete',async()=>{
+    const f=await fixture(),journal=new KanbanAutomationJournal(f.fs);
+    await journal.open();
+    const active={sessionId:'native',state:'running' as const,stale:false,executions:[]};
+    const executionSession=vi.fn(async(_board:string,_item:string)=>({history:[],sessions:[active]}));
+    const checks={...f.service,executionSession},query=vi.spyOn(checks,'query'),read=vi.spyOn(checks,'read'),workflow=vi.spyOn(checks,'workflow');
+    const service=createKanbanModule({...f.options,verifyLifecycle:(board,command,dispatches)=>verifyRuntimeLifecycle(checks,journal,board,command,dispatches)});
+    for(let i=0;i<24;i++)await f.run({type:'create-item',item:{id:'task-'+i,title:'Task',responsibility:'Work',acceptance:'Done'}});
+    const board=await service.read('board'),command={type:'delete-item',itemId:'task-23'} as const;
+    await expect(service.execute('board',{operationId:'remove-task',expectedRevision:board.revision,command})).rejects.toMatchObject({code:'BOARD_SESSION_UNSETTLED'});
+    expect(executionSession.mock.calls).toEqual([['board','task-23',{includeRelated:true}]]);
+    expect(query).not.toHaveBeenCalled();
+    expect(read).not.toHaveBeenCalled();
+    expect(workflow).not.toHaveBeenCalled();
 });

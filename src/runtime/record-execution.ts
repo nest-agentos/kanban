@@ -145,9 +145,12 @@ export function createRecordExecution(options: Options) {
                     if (!['completed', 'failed', 'cancelled'].includes(run.state)) {try {await resume(run);} catch (error) {errors.push(error);}}
                 }
             }
-            for (const row of await options.journal.find<RecordControl>('record-control:', value => value.action === 'cancel' && !value.settled)) {
+            const now=Date.now();
+            for (const row of await options.journal.find<RecordControl>('record-control:', value => value.action === 'cancel' && !value.settled && (value.finalizeRetryAt??0)<=now)) {
+                if (stopped) return;
                 if (!row.value.boardId || !row.value.recordId) continue;
-                try {await finishDecisionCancellation(options, row.value.boardId, row.value.recordId, row.value.operationId);} catch(error){errors.push(error);options.log({operationId:row.value.operationId,boardId:row.value.boardId,stage:'record.control.finalize',result:'failure',code:safeCode(error,'RECORD_CONTROL_FINALIZATION_FAILED'),durationMs:0});}
+                try {await finishDecisionCancellation(options,row.value.boardId,row.value.recordId,row.value.operationId,true);}
+                catch(error){errors.push(error);}
             }
             if (errors.length) throw new AggregateError(errors, 'RECORD_EXECUTION_SCAN_FAILED');
         },
@@ -241,7 +244,7 @@ async function advance(options: Options, run: SavedRun): Promise<KanbanRecordExe
             }
             if (state === 'cancelled') {
                 const runs = await options.journal.activeRecordRuns<SavedRun>(run.sourceBoardId,run.recordId);
-                if (!runs.length) await finishDecisionCancellation(options, run.sourceBoardId, run.recordId, control.operationId);
+                if (!runs.length) await finishDecisionCancellation(options, run.sourceBoardId, run.recordId, control.operationId,true);
             }
             return view(updated);
         }
@@ -413,22 +416,43 @@ async function cancelDecision(options: Options, boardId: string, recordId: strin
 
 }
 
-async function finishDecisionCancellation(options: Options, boardId: string, recordId: string, operationId: string): Promise<void> {
-    const started=Date.now(),control=await options.journal.get<RecordControl>(recordControlKey(boardId,recordId));
-    requireValue(control,'RECORD_CONTROL_ACTIVE');if(control.settled)return;
+const finalizationRetryDelay=5*60_000;
+const finalizationBlockers=new Set([
+    'BOARD_SESSION_UNSETTLED','SESSION_ARCHIVE_PROJECT_UNAVAILABLE','SESSION_ARCHIVE_BINDING_CHANGED',
+    'SESSION_ARCHIVE_BINDING_AMBIGUOUS','SESSION_ARCHIVE_STILL_RUNNING',
+]);
+
+async function finishDecisionCancellation(options:Options,boardId:string,recordId:string,operationId:string,automatic=false):Promise<void> {
+    const started=Date.now(),key=recordControlKey(boardId,recordId),control=await options.journal.get<RecordControl>(key);
+    requireValue(control,'RECORD_CONTROL_ACTIVE');
+    if(control.settled||control.operationId!==operationId||automatic&&(control.finalizeRetryAt??0)>started)return;
+    try{
+        if(await settleDecisionCancellation(options,boardId,recordId,control))options.log({operationId,boardId,
+            stage:'record.control.'+(control.after??'cancel')+'.settled',result:'success',durationMs:Date.now()-started});
+    }catch(error){
+        const code=safeCode(error,'RECORD_CONTROL_FINALIZATION_FAILED');
+        options.log({operationId,boardId,stage:'record.control.finalize',result:'failure',code,durationMs:Date.now()-started});
+        if(finalizationBlockers.has(code))await options.journal.update<RecordControl>(key,old=>
+            old?.operationId===operationId&&!old.settled?{...old,finalizeRetryAt:Date.now()+finalizationRetryDelay}:old!);
+        throw error;
+    }
+}
+
+async function settleDecisionCancellation(options:Options,boardId:string,recordId:string,control:RecordControl):Promise<boolean> {
+    const {operationId}=control;
     const runs=(await options.journal.activeRecordRuns<SavedRun>(boardId,recordId)).filter(run=>!(control.after==='restart'&&run.record.executionEpoch===control.operationId));
-    if(runs.some(run=>!['completed','failed','cancelled'].includes(run.state)))return;
+    if(runs.some(run=>!['completed','failed','cancelled'].includes(run.state)))return false;
     const record=await options.service.record(boardId,recordId);
     if(record.executionEpoch!==control.operationId){
         const state=await advanceRecordControl(options.service,options.journal,{id:operationId,sourceBoardId:boardId,boardId,recordId,recordRevision:record.revision,itemIds:record.itemIds,state:'cancelling',createdAt:0,updatedAt:0},control);
-        if(state!=='cancelled')return;
+        if(state!=='cancelled')return false;
         await cancelDecision(options,boardId,recordId,operationId);
     }
     if(control.after)await disposeRunHistory(options,boardId,recordId,control,operationId);
     if(control.after==='restart')await restartDecision(options,boardId,recordId,operationId);
     else if(control.after)await journalCommand(options.journal,options.service,boardId,'record-dispose:'+operationId,{type:control.after==='delete'?'delete-record':'archive-record',recordId});
-    await options.journal.update<RecordControl>(recordControlKey(boardId,recordId),old=>({...old!,settled:true}));
-    options.log({operationId,boardId,stage:'record.control.'+(control.after??'cancel')+'.settled',result:'success',durationMs:Date.now()-started});
+    await options.journal.update<RecordControl>(recordControlKey(boardId,recordId),old=>old?.operationId===operationId?{...old,settled:true,finalizeRetryAt:undefined}:old!);
+    return true;
 }
 async function disposeRunHistory(options:Options,boardId:string,recordId:string,control:RecordControl,operationId:string):Promise<void> {
     let cursor:string|undefined;

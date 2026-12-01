@@ -1,12 +1,12 @@
 import {verifyRecordArchive} from './record-archive';
-import type {KanbanBoard,KanbanCommand,KanbanService} from '../contracts';
+import type {KanbanBoard,KanbanCommand,KanbanDispatch,KanbanService} from '../contracts';
 import {KanbanError} from '../ports';
-import {boardDeletionBlockers} from './board-deletion-inspection';
+import {itemDeletionBlocker} from './board-deletion-inspection';
 import type {KanbanAutomationJournal} from './automation-journal';
 import type {KanbanRuntimeExtension} from './runtime-ports';
 import {recurrenceIntentKey,type RecurrenceIntent} from './recurrence-admission';
 import {safeCode} from './diagnostics';
-export async function verifyRuntimeLifecycle(service:KanbanService,journal:KanbanAutomationJournal,board:KanbanBoard,command:KanbanCommand) {
+export async function verifyRuntimeLifecycle(service:KanbanService,journal:KanbanAutomationJournal,board:KanbanBoard,command:KanbanCommand,itemDispatches?:readonly KanbanDispatch[]) {
     if(command.type==='settle-record-recurrence'){
         const run=await journal.run<import('../contracts').KanbanRecordExecution>(board.id,command.roundId);
         const skipped=run?false:await skippedReservation(journal,board.id,command.recordId,command.roundId);
@@ -14,7 +14,7 @@ export async function verifyRuntimeLifecycle(service:KanbanService,journal:Kanba
     }
     if(command.type==='archive-record')await verifyRecordArchive(journal,board.id,command.recordId,id=>service.records(id,{kind:'decision',includeArchived:true,limit:200}));
     if(command.type==='delete-item') {
-        const blocker=(await boardDeletionBlockers({service,journal},board.id)).find(row=>row.itemId===command.itemId);
+        const blocker=await itemDeletionBlocker({service,journal},board,command.itemId,itemDispatches);
         if(blocker)throw new KanbanError(blocker.code);
     }
     if(command.type==='cancel-record'||command.type==='delete-record'||command.type==='restart-record'||command.type==='revise-record') {

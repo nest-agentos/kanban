@@ -1,4 +1,4 @@
-import type { KanbanActor, KanbanBoard, KanbanCommand, KanbanEvent, KanbanArchivedItem, KanbanItemSummary } from './contracts';
+import type { KanbanActor, KanbanBoard, KanbanCommand, KanbanDispatch, KanbanEvent, KanbanArchivedItem, KanbanItemSummary } from './contracts';
 
 export interface KanbanState {
     hierarchyVersion?:1;
@@ -51,7 +51,7 @@ export interface KanbanModuleOptions {
     authorize(input: { actor: KanbanActor; board: KanbanBoard; action: 'create' | 'read' | 'install-content' | KanbanCommand['type']; command?: KanbanCommand }): Promise<void>;
     /** Confirm an automated owner has settled before releasing responsibility. */
     verifyDeletion?(board: KanbanBoard): Promise<void>;
-    verifyLifecycle?(board: KanbanBoard, command: KanbanCommand): Promise<void>;
+    verifyLifecycle?(board: KanbanBoard, command: KanbanCommand, itemDispatches?:readonly KanbanDispatch[]): Promise<void>;
     verifyRelease?(input: {actor: KanbanActor; board: KanbanBoard; item: import('./contracts').KanbanItem}): Promise<boolean>;
     now?: () => number;
     id?: () => string;

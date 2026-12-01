@@ -15,6 +15,17 @@ it('avoids workflow and full catalog reads when an authorized page or task has n
     expect(core.query).toHaveBeenCalledOnce(); expect(core.item).toHaveBeenCalledOnce();
     expect(core.catalog).not.toHaveBeenCalled(); expect(core.workflow).not.toHaveBeenCalled();
 });
+it('reads board metadata only for the requested board when projecting sessions',async()=>{
+    const item={id:'one',externalRefs:[{system:'external-job',id:'job',revision:'binding'}]};
+    const page={items:[item],revision:1,total:1};
+    const catalog=vi.fn(async(_board:string)=>[{id:'board'}]);
+    const core={query:async()=>page,item:async()=>({item}),catalog,workflow:async()=>({dispatches:{}})};
+    const inspect=vi.fn(async(_board:unknown,sessionId:string)=>({sessionId,state:'idle' as const,observedAt:Date.now()}));
+    const activity=createKanbanSessionActivity(core as never,{source:{inspect}},vi.fn(),'external-job');
+    expect((await activity.queryActivity('board')).items[0].execution?.sessionId).toBe('job');
+    expect((await activity.executionSession('board','one')).current?.sessionId).toBe('job');
+    expect(catalog.mock.calls).toEqual([['board'],['board']]);
+});
 it('drains admitted resource observations before closing core queries and refuses new admissions', async () => {
     const {manager} = await createVFS({rootBackend: new MemoryBackend()}); closes.push(() => manager.dispose());
     const store = await SeqKanbanStore.open(await manager.openFileSystem('/'));

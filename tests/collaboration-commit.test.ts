@@ -25,6 +25,17 @@ it('recovers an ACK failure through the original outbox without publishing the d
     await commitCollaboration(f.service,reopened,f.input,deliver);await commitCollaboration(f.service,reopened,f.input,deliver);
     expect(execute).toHaveBeenCalledOnce();expect(deliver.mock.calls.map(row=>row[0])).toEqual(['collaboration','collaboration']);expect(await reopened.get('collaboration-commit:collaboration')).toMatchObject({phase:'delivered'});
 });
+it('replays a frozen command without rereading the board or rewriting its preparation',async()=>{
+    const f=await fixture(),read=vi.spyOn(f.service,'read'),execute=vi.spyOn(f.service,'execute'),update=vi.spyOn(f.journal,'update');
+    execute.mockRejectedValueOnce(new Error('Receipt unavailable'));
+    await expect(journalCommand(f.journal,f.service,'b',f.input.commandKey,f.input.command)).rejects.toThrow('Receipt unavailable');
+    expect(read).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+    await journalCommand(f.journal,f.service,'b',f.input.commandKey,f.input.command);
+    expect(read).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledTimes(2);
+    expect(execute.mock.calls[0]).toEqual(execute.mock.calls[1]);
+});
 it('accepts legacy command receipts and rejects changed immutable requests before adding checkpoints',async()=>{
     const f=await fixture();await journalCommand(f.journal,f.service,'b',f.input.commandKey,f.input.command);const execute=vi.spyOn(f.service,'execute');
     await commitCollaboration(f.service,f.journal,f.input);expect(execute).not.toHaveBeenCalled();

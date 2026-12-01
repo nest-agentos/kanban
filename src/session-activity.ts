@@ -69,7 +69,7 @@ function createSessionInspector(options:KanbanSessionActivityOptions|undefined,l
     };
 }
 async function boardMetadata(core: KanbanService, boardId: string): Promise<KanbanBoard> {
-    const board=(await core.catalog()).find(board=>board.id===boardId) ?? await core.read(boardId);
+    const board=(await core.catalog(boardId)).find(board=>board.id===boardId) ?? await core.read(boardId);
     return {...board,items:[]};
 }
 async function validateBinding(core: KanbanService, options:KanbanSessionActivityOptions|undefined, board:KanbanBoard, command:KanbanCommand|undefined, actor:KanbanActor, referenceSystem: string): Promise<void> {

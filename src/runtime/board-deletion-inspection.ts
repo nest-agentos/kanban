@@ -1,6 +1,6 @@
 import {runtimeLogger} from './logging';
 import {randomUUID, sha256HexSync} from '../utils';
-import type {KanbanClient, KanbanDeletionPreview} from '../contracts';
+import type {KanbanBoard, KanbanClient, KanbanDeletionPreview, KanbanDispatch} from '../contracts';
 import type {KanbanAutomationJournal} from './automation-journal';
 import {safeCode} from './diagnostics';
 import {analysisHistory} from './analysis-history';
@@ -11,17 +11,39 @@ type Blocker = KanbanDeletionPreview['blockers'][number];
 const settled = new Set(['idle', 'completed', 'failed', 'cancelled']);
 
 export async function boardDeletionBlockers({service, journal}: Options, boardId: string, items?: Array<{id: string; title: string}>): Promise<Blocker[]> {
-    const board = await service.read(boardId), workflow = await service.workflow(boardId), rows: Blocker[] = [];
-    for (const item of board.items) if (!['completed','cancelled'].includes(item.status) && (item.owner || item.transfer || item.status === 'claimed')) rows.push({code: 'BOARD_EXECUTION_ACTIVE', itemId: item.id});
-    for (const item of board.items) if (item.control?.action === 'cancel' && item.control.state !== 'cancelled' && !['completed','cancelled'].includes(item.status)) rows.push({code:'BOARD_CONTROL_UNSETTLED',itemId:item.id});
-    for (const dispatch of Object.values(workflow.dispatches)) if (['prepared', 'running', 'unknown', 'succeeded'].includes(dispatch.outcome)) rows.push({code: 'BOARD_EXECUTION_UNSETTLED', itemId: dispatch.itemId});
-    const reviews=(await Promise.all(['review-operation:','coordination-operation:'].map(prefix=>journal.findForBoard<{boardId:string;itemId:string;phase:string}>(prefix,boardId,job=>job.boardId===boardId&&job.phase!=='settled')))).flat();
-    rows.push(...reviews.map(({value}) => ({code: 'BOARD_MAINTENANCE_ACTIVE', itemId: value.itemId})));
+    const board = await service.read(boardId);
+    const rows = await localDeletionBlockers(service,journal,board);
     const runs = await journal.findForBoard<Array<{sourceBoardId: string; boardId: string; state: string}>>('record-runs:', boardId, runs => runs.some(run => (run.sourceBoardId === boardId || run.boardId === boardId) && !['completed', 'failed', 'cancelled'].includes(run.state)));
     if (runs.length) rows.push({code: 'BOARD_DECISION_UNSETTLED'});
     rows.push(...await pendingCollaboration(journal, boardId));
     rows.push(...(await inspectItems(items ?? await deletionItems(service, boardId), item => itemBlockers(service, journal, boardId, item.id))).flat());
     return [...new Map(rows.map(row => [JSON.stringify([row.code, row.itemId, row.sessionId]), row])).values()];
+}
+
+export async function itemDeletionBlocker({service,journal}:Options,board:KanbanBoard,itemId:string,itemDispatches?:readonly KanbanDispatch[]):Promise<Blocker|undefined> {
+    const local=await localDeletionBlockers(service,journal,board,itemId,itemDispatches);
+    if(local.length)return local[0];
+    const collaboration=await pendingCollaboration(journal,board.id,itemId);
+    return collaboration[0]??(await itemBlockers(service,journal,board.id,itemId))[0];
+}
+
+async function localDeletionBlockers(service:KanbanClient,journal:KanbanAutomationJournal,board:KanbanBoard,itemId?:string,itemDispatches?:readonly KanbanDispatch[]):Promise<Blocker[]> {
+    const matches=(id:string)=>itemId===undefined||id===itemId;
+    const dispatches=itemDispatches??Object.values((await service.workflow(board.id)).dispatches);
+    const rows=taskStateBlockers(board,matches);
+    for(const dispatch of dispatches)if(matches(dispatch.itemId)&&['prepared','running','unknown','succeeded'].includes(dispatch.outcome))rows.push({code:'BOARD_EXECUTION_UNSETTLED',itemId:dispatch.itemId});
+    const reviews=(await Promise.all(['review-operation:','coordination-operation:'].map(prefix=>
+        journal.findForBoard<{boardId:string;itemId:string;phase:string}>(prefix,board.id,job=>job.boardId===board.id&&matches(job.itemId)&&job.phase!=='settled')))).flat();
+    for(const {value} of reviews)rows.push({code:'BOARD_MAINTENANCE_ACTIVE',itemId:value.itemId});
+    return rows;
+}
+
+function taskStateBlockers(board:KanbanBoard,matches:(id:string)=>boolean):Blocker[] {
+    const rows:Blocker[]=[];
+    const items=board.items.filter(item=>matches(item.id)&&!['completed','cancelled'].includes(item.status));
+    for(const item of items)if(item.owner||item.transfer||item.status==='claimed')rows.push({code:'BOARD_EXECUTION_ACTIVE',itemId:item.id});
+    for(const item of items)if(item.control?.action==='cancel'&&item.control.state!=='cancelled')rows.push({code:'BOARD_CONTROL_UNSETTLED',itemId:item.id});
+    return rows;
 }
 
 export async function deletionPreview(options: Options, boardId: string): Promise<KanbanDeletionPreview> {
@@ -63,10 +85,11 @@ async function itemBlockers(service: KanbanClient, journal: KanbanAutomationJour
     return rows;
 }
 
-async function pendingCollaboration(journal: KanbanAutomationJournal, boardId: string): Promise<Blocker[]> {
+async function pendingCollaboration(journal: KanbanAutomationJournal, boardId: string,itemId?:string): Promise<Blocker[]> {
+    const matches=(id:string)=>itemId===undefined||id===itemId;
     const [fixes, replies] = await Promise.all([
-        journal.findForBoard<{itemId: string; accepted?: boolean; state?: string}>('fix:', boardId, fix => !fix.accepted && fix.state !== 'cancelled'),
-        journal.findForBoard<{request: {itemId: string}; phase?:string}>('task-reply:', boardId, () => true),
+        journal.findForBoard<{itemId: string; accepted?: boolean; state?: string}>('fix:', boardId, fix => matches(fix.itemId)&&!fix.accepted && fix.state !== 'cancelled'),
+        journal.findForBoard<{request: {itemId: string}; phase?:string}>('task-reply:', boardId, reply => matches(reply.request.itemId)),
     ]);
     const delivered = await journal.getMany(replies.map(row => 'task-reply-delivered:' + row.key.slice('task-reply:'.length)));
     const cancelled = await journal.getMany(replies.map(row => 'task-reply-cancelled:' + row.key.slice('task-reply:'.length)));

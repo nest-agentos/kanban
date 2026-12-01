@@ -4,7 +4,7 @@ import type {KanbanAutomationJournal} from './automation-journal';
 import {journalCommand} from './journal-command';
 import {requireValue} from '../rules';
 
-export interface RecordControl {boardId?: string; recordId?: string; operationId: string; action: 'pause' | 'resume' | 'cancel'; controls: Record<string, string>; settled?: boolean; after?:'archive'|'delete'|'restart'}
+export interface RecordControl {boardId?: string; recordId?: string; operationId: string; action: 'pause' | 'resume' | 'cancel'; controls: Record<string, string>; settled?: boolean; finalizeRetryAt?:number; after?:'archive'|'delete'|'restart'}
 export const recordControlKey = (board: string, record: string) => 'record-control:' + JSON.stringify([board, record]);
 /** Only already materialized work is controlled; cancellation never creates missing work. */
 export async function advanceRecordControl(service: KanbanClient, journal: KanbanAutomationJournal,
