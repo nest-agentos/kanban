@@ -27,13 +27,13 @@ export class KanbanWorkLog {
         try {
             let after = await this.store.checkpoint(boardId);
             const [page, snapshot] = await Promise.all([source.events(boardId, after, 500), this.store.needsSnapshot(boardId)]); if (!page.length && !snapshot) return;
-            const board = {id: boardId}, items = await allItems(source, boardId);
+            const board={id:boardId},items=await allItems(source,boardId),byId=new Map(items.map(item=>[item.id,item]));
             let events = page; const seenReferences = new Set<string>();
             while (events.length) {
                 const records = events.flatMap(event => {
                     if (event.data.reference && event.itemId) seenReferences.add(JSON.stringify([event.itemId, event.data.reference.system, event.data.reference.id]));
                     const activity = this.projection.eventActivity(event); if (!activity || !event.itemId) return [];
-                    const item = items.find(item => item.id === event.itemId), reference = event.data.reference;
+                    const item=byId.get(event.itemId),reference=event.data.reference;
                     const snapshot = item && event.data.itemTitle ? {...item, title: event.data.itemTitle} : item;
                     const key = factKey(activity, reference ? [reference] : [], event.itemId, 'event:' + event.sequence, this.options.references ?? defaultReferences);
                     return [this.projection.activityRecord(board, snapshot, key, event.at, activity, reference ? [reference] : this.projection.lifecycleReferences(item?.externalRefs), event.data.message, this.projection.ancestorIds(item, items))];
@@ -84,6 +84,7 @@ export class KanbanWorkLog {
     }
 }
 async function allItems(source: KanbanService, board: string): Promise<KanbanItemSummary[]> {
+    if(source.itemSummaries)return source.itemSummaries(board);
     const items: KanbanItemSummary[] = []; let cursor: string | undefined;
     do {const page = await source.query(board, {view: 'all', includeDeleted: true, limit: 200, ...(cursor ? {cursor} : {})}); items.push(...page.items); cursor = page.nextCursor;} while (cursor);
     return items;

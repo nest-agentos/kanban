@@ -25,20 +25,22 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
         const existing=projected.get(item);
         if(existing)return existing;
         const value={...item,task:applyDeliveryPhase(project(item),delivery?.get(item.id))};
-        projected.set(item,value);
+        projected.set(item,value);projected.set(value,value);
         return value;
     };
-    const selected=all.filter(item=>matchesQuery(item,filters,state.board)).map(task)
-        .filter(item=>(!filters.phase||item.task?.phase===filters.phase)&&matchesView(item,filters.view??'ready'));
-    const grouped=managementGrouping(query),withTasks=grouped?all.map(task):all;
+    const grouped=managementGrouping(query),view=filters.view??'ready',base=all.filter(item=>matchesQuery(item,filters,state.board));
+    const needsPhase=grouped||filters.phase!==undefined||view!=='all'&&view!=='archive';
+    const selected=(needsPhase?base.map(task):base).filter(item=>(!filters.phase||item.task?.phase===filters.phase)&&matchesView(item,view));
+    const withTasks=grouped?all.map(task):all;
     const ordered=(grouped?managementRoots(selected,withTasks):selected).sort(itemOrder(query));
     const matches=grouped?planningPoolOrder(ordered):ordered;
     const deliveryRevision=delivery?.size?sha256HexSync(JSON.stringify([...delivery].sort(([a],[b])=>a.localeCompare(b)))):undefined;
     const start=queryPageStart(cursor,matches,fingerprint,revision,deliveryRevision);
     const page=matches.slice(start,start+limit);
+    const pageItems=needsPhase?page:page.map(task);
     const progress=progressByParent(state,all,task,grouped?undefined:new Set(page.map(item=>item.id)));
     const enrich=(item:KanbanItemSummary)=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})});
-    const items=page.map(enrich),filteredGroup=kanbanTaskListViews.some(view=>view===query.view);
+    const items=pageItems.map(enrich),filteredGroup=kanbanTaskListViews.some(view=>view===query.view);
     return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,withTasks.map(enrich),new Set(selected.map(row=>row.id)),filteredGroup)}:{}),...parentProjection(query.parentId,all,matches,task),...(start+items.length<matches.length?
         {nextCursor:JSON.stringify({revision,after:items.at(-1)!.id,filter:fingerprint,deliveryRevision})}:{})};
 }
@@ -46,7 +48,8 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
 function parentProjection(parentId:string|undefined,all:KanbanItemSummary[],matches:KanbanItemSummary[],project:(item:KanbanItemSummary)=>KanbanItemSummary) {
     if(!parentId)return;
     const parent=all.find(item=>item.id===parentId);
-    return {progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),
+    const tasks=matches.map(project);
+    return {progress:childProgress(tasks),attentionItems:tasks.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),
         parentTask:parent?project(parent).task:undefined};
 }
 function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuery):void {

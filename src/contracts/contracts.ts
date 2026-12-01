@@ -134,7 +134,9 @@ export type KanbanItemContext = {board: KanbanBoardHeader; item: KanbanItem; arc
 export interface KanbanService {
     /** Host-only reads for consumers that only need metadata or one item. */
     boardHeaders?():Promise<KanbanBoardHeader[]>;
+    boardGeneration?(boardId:string):Promise<string|undefined>;
     boardHeader?(boardId: string): Promise<KanbanBoardHeader>;
+    itemSummaries?(boardId:string):Promise<import('./planning').KanbanItemSummary[]>;
     itemContext?(boardId: string, itemId: string): Promise<KanbanItemContext>;
     workflow(boardId: string): Promise<import('./workflow').KanbanWorkflowState>;
 

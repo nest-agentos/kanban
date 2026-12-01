@@ -48,20 +48,31 @@ async function scanBoards(options:KanbanAutomationOptions,bridges:Map<string,Bri
             if(options.service.boardHeaders&&!entry.automation&&!options.controls)continue;
             const board=await options.service.read(entry.id);if(!active())return;
             if(!board.automation){await options.controls?.(board,options.service);continue;}
-            const service=options.serviceFor(board.automation.coordinator);
+            const service=options.serviceFor(board.automation.coordinator),read=scanBoardReader(service,board.id);
             let bridge=bridges.get(board.id);if(!bridge){bridge=await createBridge(options,board.id);bridges.set(board.id,bridge);}
             if(!active()){await bridge.quiesce();return;}
             await options.controls?.(board,service);if(!active())return;await bridge.scan();if(!active())return;
-            await options.drain?.(await service.read(board.id),service);
-            await planNext(options,await service.read(board.id),active);
+            await options.drain?.(await read(),service);
+            if(options.analyze)await planNext(options,await read(),active);
             if(active())await bridge.scan();
             if(active())await completeCompositePlans(options.service,options.journal,board.id,options.serviceFor,options.deliveryReady);
-            if(active())await options.coordinate?.(await service.read(board.id),active);
+            if(active())await options.coordinate?.(await read(),active);
             options.log({operationId:board.id,boardId:board.id,stage:'automation.scan',result:'success',durationMs:Date.now()-started});
         }catch(error){errors.push(error);options.log({operationId:entry.id,boardId:entry.id,stage:'automation.scan',result:'failure',code:safeCode(error,'AUTOMATION_SCAN_FAILED'),durationMs:Date.now()-started});}
     }
     if(errors.length)throw new AggregateError(errors,'KANBAN_AUTOMATION_FAILED');
 }
+function scanBoardReader(service:KanbanService,id:string):()=>Promise<KanbanBoard> {
+    let snapshot:{generation:string;board:KanbanBoard}|undefined;
+    return async()=>{
+        const generation=await service.boardGeneration?.(id);
+        if(generation&&snapshot?.generation===generation)return structuredClone(snapshot.board);
+        const board=await service.read(id);
+        if(generation)snapshot={generation,board:structuredClone(board)};
+        return board;
+    };
+}
+
 async function planNext(options:KanbanAutomationOptions,board:KanbanBoard,active:()=>boolean):Promise<void> {
     if(!options.analyze)return;
     const workflow=await options.service.workflow(board.id),planned=new Set(Object.values(workflow.plans).flatMap(plan=>plan.itemIds));

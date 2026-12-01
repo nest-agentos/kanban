@@ -11,7 +11,7 @@ import { KanbanError, type KanbanModuleOptions, type KanbanReadView, type Kanban
 import { identity, requireValue } from './rules';
 import {createBoardState} from './board';
 import {normalizeActor, principal, principalKey, sameOwner} from './identity';
-import {queryItems, overview, applyDeliveryPhase} from './queries';
+import {queryItems, overview, applyDeliveryPhase, compareKanbanItems} from './queries';
 import {summary} from './planning';
 import {viewFromState} from './storage-codec';
 import { reduce, related, scheduledScanAt } from './reducer';
@@ -72,6 +72,7 @@ class KanbanModule implements KanbanService {
     };
     read = (boardId: string): Promise<KanbanBoard> => this.guard(this.id(), boardId, 'read',
         async () => structuredClone((await this.readState(boardId)).board));
+    boardGeneration=(boardId:string)=>this.guard(this.id(),boardId,'board.generation',async()=>(await this.readHead(boardId)).generation);
     boardHeader = (boardId:string) => this.guard(this.id(),boardId,'board.header',async()=>{
         const {items:_,...board}=(await this.readHead(boardId)).board;
         return structuredClone(board);
@@ -89,6 +90,10 @@ class KanbanModule implements KanbanService {
             visible.push(structuredClone(header));
         }
         return visible;
+    });
+    itemSummaries=(boardId:string)=>this.guard(this.id(),boardId,'item.summaries',async()=>{
+        const view=await this.readView(boardId);
+        return structuredClone([...view.items,...view.state.archiveIndex??[]].sort(compareKanbanItems));
     });
     itemContext = (boardId:string,itemId:string) => this.guard(this.id(),boardId,'item.context',async()=>{
         identity(boardId);identity(itemId);
@@ -297,7 +302,8 @@ class KanbanModule implements KanbanService {
         await this.authorize(state.board, 'read'); return state;
     }
     private authorize(board: KanbanBoard, action: Parameters<KanbanModuleOptions['authorize']>[0]['action'], command?: KanbanRequest['command']) {
-        return this.options.authorize({ actor: structuredClone(this.actor), board: structuredClone(board), action, command: structuredClone(command) });
+        const authorizationBoard=action==='read'&&board.items.length?{...board,items:[]}:board;
+        return this.options.authorize({actor:structuredClone(this.actor),board:structuredClone(authorizationBoard),action,command:structuredClone(command)});
     }
     private async guard<T>(operationId: string, boardId: string | undefined, stage: string, run: () => Promise<T>): Promise<T> {
         const start = this.now();
