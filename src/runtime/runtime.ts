@@ -61,6 +61,11 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
     const archival=recordArchival(service,journal,options.log??(()=>{}),board=>client.records(board,{kind:'decision',includeArchived:true,limit:200}));
     const automation=options.automation?createKanbanAutomation({...options.automation,...context,
         directory:directory+'/automation',log:options.log??(()=>{})}):undefined;
+    const projectRecords=async(board:string,raw:import('../contracts').KanbanRecordPage)=>{
+        let page=await withRecordProgress(raw,board,journal,options.prepareRecordReads?.(service)??(options.createService?service:recordReadSource(service,options)));
+        for(const extension of extensions)if(extension.projectRecords)page=await extension.projectRecords(board,page);
+        return withRecordAttention(page,board,journal);
+    };
     const client:import('../contracts').KanbanClient={...service,...capabilities,decisionSnapshot:(board,query)=>decisionSnapshot(client,board,query,options.log),taskSnapshot:(board,item,request)=>taskSnapshot(client,board,item,options.log,request),previewTaskRestart:restarts.previewTaskRestart,restartTask:restarts.restartTask,
         item:async(board,id)=>{
             const detail=await service.item(board,id);
@@ -75,11 +80,16 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
             throw Object.assign(new Error('Record control unavailable'),{code:'RECORD_CONTROL_UNAVAILABLE'});
         }return records.controlRecord(board,request);},
         ...(automation?{automationCatalog:automation.automationCatalog,analysisStatus:automation.analysisStatus}:{}),
-        records:async(board:string,query?:import('../contracts').KanbanRecordQuery)=>{
-            let page=await withRecordProgress(await workLog.records(service,board,query),board,journal,options.prepareRecordReads?.(service)??(options.createService?service:recordReadSource(service,options)));
-            for(const extension of extensions)if(extension.projectRecords)page=await extension.projectRecords(board,page);
-            return withRecordAttention(page,board,journal);
-        },
+        records:async(board,query)=>projectRecords(board,await workLog.records(service,board,query)),
+        ...(service.decisionRecords&&{decisionRecords:async(board:string,query:import('../contracts').KanbanRecordQuery)=>{
+            const snapshot=await service.decisionRecords!(board,query);
+            const items:typeof snapshot.items=[];
+            for(let offset=0;offset<snapshot.items.length;offset+=200){
+                const page=await projectRecords(board,{...snapshot,items:snapshot.items.slice(offset,offset+200)});
+                items.push(...page.items);
+            }
+            return {...snapshot,items};
+        }}),
         record:async(board:string,id:string)=>{
             const record=await workLog.record(service,board,id);
             const [next,code]=await Promise.all([recurrenceNextTime(journal,board,record),recurrenceAdmissionCode(journal,record)]);

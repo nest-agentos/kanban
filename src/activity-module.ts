@@ -45,6 +45,9 @@ function forwardCore(service: CoreHandle, track: <T>(run: () => Promise<T>) => P
     return {
         create: (input) => track(() => service.create(input)),
         read: (id) => track(() => service.read(id)),
+        ...(service.boardHeaders&&{boardHeaders:()=>track(()=>service.boardHeaders!())}),
+        ...(service.boardHeader&&{boardHeader:(id:string)=>track(()=>service.boardHeader!(id))}),
+        ...(service.itemContext&&{itemContext:(board:string,item:string)=>track(()=>service.itemContext!(board,item))}),
         list: () => track(() => service.list()),
         catalog: id => track(() => id===undefined?service.catalog():service.catalog(id)),
         execute: (id, request) => track(() => service.execute(id, request)),
@@ -56,6 +59,7 @@ function forwardCore(service: CoreHandle, track: <T>(run: () => Promise<T>) => P
         workflow: (id) => track(() => service.workflow(id)),
         resolve: (reference) => track(() => service.resolve(reference)),
         suggest: (id, query) => track(() => service.suggest(id, query)),
+        ...(service.decisionRecords&&{decisionRecords:(id:string,query:import('./contracts').KanbanRecordQuery)=>track(()=>service.decisionRecords!(id,query))}),
         records: (id, query) => track(() => service.records(id, query)),
         record: (id, record) => track(() => service.record(id, record)),
         currentPrincipal: () => track(() => service.currentPrincipal()),

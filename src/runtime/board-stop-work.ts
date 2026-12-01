@@ -11,7 +11,10 @@ interface Options {service:KanbanClient;journal:KanbanAutomationJournal;ports:Ta
     records?:{controlRecord(board:string,request:{recordId:string;operationId:string;action:'cancel'}):Promise<void>}}
 /** Cancellation is explicit; drain mode only freezes future admissions and retains user settlement choices. */
 export async function scanBoardStopWork(options:Options):Promise<void> {
-    for (const board of await options.service.list()) {
+    const headers=options.service.boardHeaders?await options.service.boardHeaders():undefined;
+    const boards=headers?await Promise.all(headers.filter(board=>board.lifecycle?.mode==='cancel'&&board.lifecycle.phase!=='ready')
+        .map(board=>options.service.read(board.id))):await options.service.list();
+    for(const board of boards){
         if (board.lifecycle?.mode !== 'cancel' || board.lifecycle.phase === 'ready') continue;
         const control=board.lifecycle.operationId;
         if (options.fixes) for (const row of await options.journal.findForBoard<{id:string;accepted?:boolean;state:string}>('fix:',board.id,fix=>!fix.accepted&&fix.state!=='cancelled'))

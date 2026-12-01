@@ -10,14 +10,6 @@ export function counter(raw: string | null): number {
     const value = raw === null ? 0 : Number(raw);
     requireValue(Number.isSafeInteger(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER, 'INVALID_NUMBER_COUNTER'); return value;
 }
-export function storedBoardNumber(raw: string | null): number | undefined {
-    if (raw === null) return undefined;
-    const parsed = JSON.parse(raw), number = (parsed.layout === 2 ? parsed.state?.board : parsed.board)?.number;
-    if (number !== undefined) requireValue(Number.isSafeInteger(number) && number > 0, 'INVALID_NUMBERING'); return number;
-}
-export function patchBoardNumber(raw: string, number: number): string {
-    const parsed = JSON.parse(raw); parsed.state.board.number = number; return JSON.stringify(parsed);
-}
 /** Counters and identities live in the board commit, including drafts and archived items. */
 export function numberEntities(state: KanbanState): void {
     const high = state.numbering ??= {item: 0, log: 0, decision: 0};
@@ -93,8 +85,7 @@ function assign(rows: Array<{id: string; number?: number}>, high: number): numbe
     return high;
 }
 
-export function allocateBoardNumber(raw: string | null, high: number): number {
-    const known = storedBoardNumber(raw); if (known !== undefined) return known;
+export function allocateBoardNumber(high: number): number {
     requireValue(high < Number.MAX_SAFE_INTEGER, 'NUMBER_COUNTER_EXHAUSTED'); return high + 1;
 }
 

@@ -2,12 +2,13 @@ import type {KanbanItemSummary,KanbanRecordSummary,KanbanTaskProjection} from '.
 import type {KanbanState} from './ports';
 import {recordProgress} from './record-progress';
 import {recordTaskHasOwnIssue} from './record-participation';
-import {projectKanbanTask} from './contracts/task-projection';
+import {createTaskProjector} from './contracts/task-projection';
 
 /** Attention is a read projection from existing indexes, never a second notification store. */
 export function attentionCounts(state:KanbanState,items:KanbanItemSummary[],records:KanbanRecordSummary[]) {
     const active=items.filter(item=>item.deletedAt===undefined&&item.archivedAt===undefined);
-    const needs=(item:KanbanItemSummary)=>['waiting-input','error','unknown','review'].includes(projectKanbanTask(item,state.workflow,Date.now(),items).phase);
+    const project=createTaskProjector(state.workflow,Date.now(),items);
+    const needs=(item:KanbanItemSummary)=>['waiting-input','error','unknown','review'].includes(project(item).phase);
     const projected=recordAttention(state,items,records);
     return {board:active.filter(item=>item.purpose!=='planning'&&item.planning.execution!=='children'&&needs(item)).length,
         decision:projected.filter(record=>record.kind==='decision'&&record.attention).length,
@@ -15,10 +16,12 @@ export function attentionCounts(state:KanbanState,items:KanbanItemSummary[],reco
 }
 
 export function recordAttention(state:KanbanState,items:KanbanItemSummary[],records:KanbanRecordSummary[]):KanbanRecordSummary[] {
+    if(!records.length)return [];
     const known=new Set(items.map(item=>item.id)),now=Date.now();
     const all=[...items,...(state.archiveIndex??[]).filter(row=>!known.has(row.id))];
     const byId=new Map(all.map(item=>[item.id,item]));
-    const progressPhases=new Map(all.filter(item=>item.deletedAt===undefined).map(item=>[item.id,projectKanbanTask(item,state.workflow,now,all)]));
+    const project=createTaskProjector(state.workflow,now,all);
+    const progressPhases=new Map(all.filter(item=>item.deletedAt===undefined).map(item=>[item.id,project(item)]));
     const phases=new Map([...progressPhases].filter(([id])=>byId.get(id)?.archivedAt===undefined));
     const children=new Map<string,string[]>();for(const item of all)if(item.planning.parentId)children.set(item.planning.parentId,[...children.get(item.planning.parentId)??[],item.id]);
     return records.map(record=>{

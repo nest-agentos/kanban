@@ -21,7 +21,10 @@ it('splits rows, externalizes large bodies and only updates the changed row', as
     const {fs,store} = await fixture(); const state = initial();
     await store.update('b','seed','private-request-body',()=>state);
     const root = JSON.parse((await fs.meta.seq!.getEntry(path,'board/b'))!);
-    expect(root.layout).toBe(2); expect(root.state.board.items).toEqual([]);
+    expect(root.layout).toBe(3);expect(root.board.items).toEqual([]);
+    const view=JSON.parse((await fs.meta.seq!.getEntry(path,'board-view/b'))!);
+    expect(view.generation).toBe(root.generation);
+    expect(root).not.toHaveProperty('itemIndex');
     const first = (await fs.meta.seq!.getEntry(path,'item/b/one'))!;
     expect(JSON.parse(first)).toMatchObject({body:'kanban-body/v1',bytes:expect.any(Number)});
     expect(first).not.toContain('xxxx');
@@ -56,9 +59,10 @@ it('skips idle scan body reads and reevaluates on the next deadline or manifest 
         item:{id:'t',title:'Task',responsibility:'Deliver',acceptance:'Review'}}});
     await service.scan();
     await service.scan();
-    const read=vi.spyOn(store,'read'),update=vi.spyOn(store,'update');
+    const read=vi.spyOn(store,'read'),update=vi.spyOn(store,'update'),view=vi.spyOn(store,'view');
     now=5999;await service.scan();
     expect(read).not.toHaveBeenCalled();
+    expect(view).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
     now=6000;await service.scan();
     expect(read).toHaveBeenCalledOnce();
@@ -73,16 +77,40 @@ it('skips idle scan body reads and reevaluates on the next deadline or manifest 
     expect((await service.events('b')).filter(event=>event.kind==='escalated')).toHaveLength(1);
 });
 
-it('reads legacy snapshots and receipts, migrating only on a successful new commit', async () => {
-    const {fs,store} = await fixture(); const state = initial();
-    await fs.meta.seq!.setEntries(path,{'board/b':JSON.stringify(state),'index':'["b"]','receipt/b/legacy':'old-fingerprint'});
-    expect(await store.read('b')).toEqual(state);
+it('migrates all legacy boards before opening and preserves command receipts',async()=>{
+    const {manager}=await createVFS({rootBackend:new MemoryBackend()});cleanup.push(()=>manager.dispose());
+    const fs=await manager.openFileSystem('/');
+    await fs.driver.createFile({parentPath:'/var/lib/kanban',name:'boards.seq',type:'seqfile',recursive:true});
+    const state=initial(),second={...initial(),board:{...initial().board,id:'second'}};
+    await fs.meta.seq!.setEntries(path,{'board/b':JSON.stringify(state),'board/second':JSON.stringify(second),
+        'index':'["b","second"]','receipt/b/legacy':'old-fingerprint'});
+    const store=await SeqKanbanStore.open(fs,'/var/lib/kanban');
+    expect(await fs.meta.seq!.getEntry(path,'board-format')).toBe('3');
+    for(const id of ['b','second']){
+        expect(JSON.parse((await fs.meta.seq!.getEntry(path,'board/'+id))!).layout).toBe(3);
+        expect((await store.read(id))?.board.items).toEqual(state.board.items);
+    }
     await store.update('b','legacy','old-fingerprint',()=>{throw new Error('must not replay');});
-    expect(JSON.parse((await fs.meta.seq!.getEntry(path,'board/b'))!).layout).toBeUndefined();
-    await store.update('b','new','new',current=>{current!.board.revision++;return current!;});
-    expect(JSON.parse((await fs.meta.seq!.getEntry(path,'board/b'))!).layout).toBe(2);
     await expect(store.update('b','legacy','changed',()=>state)).rejects.toMatchObject({code:'IDEMPOTENCY_CONFLICT'});
 });
+
+it('moves indexed legacy boards without reading unrelated body assets',async()=>{
+    const {manager}=await createVFS({rootBackend:new MemoryBackend()});cleanup.push(()=>manager.dispose());
+    const fs=await manager.openFileSystem('/');
+    await fs.driver.createFile({parentPath:'/var/lib/kanban',name:'boards.seq',type:'seqfile',recursive:true});
+    const state=initial(),item=state.board.items[1];
+    state.board.items=[];
+    await fs.meta.seq!.setEntries(path,{'board/b':JSON.stringify({layout:2,generation:'old',state,
+        itemIds:[item.id],recordIds:[],itemIndex:[item],recordIndex:[]}),'index':'["b"]','item/b/two':JSON.stringify(item)});
+    const read=vi.fn(async()=>{throw Error('unexpected asset read');});
+    const store=await SeqKanbanStore.open(fs,'/var/lib/kanban',{read,write:async()=>{}});
+    expect(await fs.meta.seq!.getEntry(path,'board-format')).toBe('3');
+    expect((await store.head('b'))?.generation).toBe('old');
+    expect((await store.pointItem('b','two',async()=>{},true)).workflow?.dispatches).toEqual({});
+    expect((await store.read('b'))?.board.items[0].id).toBe('two');
+    expect(read).not.toHaveBeenCalled();
+});
+
 it('never commits a body reference when content publication cannot be confirmed', async () => {
     const {fs,store} = await fixture();
     const failedStore = await SeqKanbanStore.open(fs, '/var/lib/kanban', {read:async()=>null, write:async()=>{throw Object.assign(new Error('disk full'),{code:'ENOSPC'});}});
@@ -124,12 +152,15 @@ it('remote queries never request unrelated boards, events or receipts and send o
     await store.update('b','seed','seed',()=>initial());
     entries.set('event/other/0000000000000001','private-history'); entries.set('board/other','private-board');
     await store.update('b','edit','edit',state=>{state!.board.items[1].title='Changed';state!.board.revision++;return state!;});
-    expect(mutations.at(-1)).toEqual(['item/b/two','board/b','receipt/b/edit']);
+    expect(mutations.at(-1)).toEqual(['item/b/two','board/b','board-view/b','receipt/b/edit']);
     expect(selections.flat().some(key=>key.includes('other'))).toBe(false);
     expect((await store.read('b'))!.board.items[1].title).toBe('Changed');
     selections.length = 0;
     expect((await store.entity('b', 'item', 'two'))!.value?.title).toBe('Changed');
-    expect(selections).toEqual([['board/b', 'item/b/two']]);
+    expect(selections).toEqual([['board/b','board-view/b','item/b/two']]);
+    selections.length=0;
+    expect((await store.pointItem('b','two',async()=>{},true)).context.item.title).toBe('Changed');
+    expect(selections).toEqual([['board/b','item/b/two','archive/b/two','task-basis/b/two']]);
 });
 
 it('reads one item or decision without fetching unrelated large bodies and still checks the selected body', async () => {
@@ -190,6 +221,7 @@ it('retains the concrete remote body-integrity error category', async () => {
 it('reads a 500-event page through bounded key batches', async () => {
     const batches: string[][] = [];
     const store = new ConditionalKanbanStore({query:async (_path:string, selection:{keys:string[]})=> {
+        if(selection.keys.includes('board-format'))return {revision:'r',entries:[{key:'board-format',value:'3'}]};
         batches.push(selection.keys); return {revision:'r',next:null,entries:selection.keys.map(key=>({key,value:JSON.stringify({sequence:Number(key.split('/').at(-1))})}))};
     }} as never,async()=>{});
     const events = await store.events('b',0,500,490);

@@ -39,7 +39,7 @@ export function createRecurrenceScheduler(service:KanbanClient,journal:KanbanAut
     }});
     async function scan() {
         if(stopped)return;
-        for(const board of await service.catalog()){
+        for(const board of await (service.boardHeaders?.()??service.catalog())){
             if(isKanbanRecurringRunBoard(board))continue;
             let cursor:string|undefined;
             do{

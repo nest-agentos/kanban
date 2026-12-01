@@ -1,3 +1,4 @@
+import {createTaskProjector} from '../contracts/task-projection';
 import {forEachRecordScope} from './record-read-scopes';
 import {withRecordProgress} from './record-progress';
 import {validateDecisionDependencies,decisionDependencyStates} from './record-dependencies';
@@ -137,7 +138,7 @@ export function createRecordExecution(options: Options) {
         async scan() {
             if (stopped) return;
             const errors: unknown[] = [];
-            for (const board of await options.service.catalog()) {
+            for (const board of await (options.service.boardHeaders?.()??options.service.catalog())) {
                 if (stopped) return;
                 if (isKanbanRecurringRunBoard(board)) continue;
                 for (const run of await options.journal.activeRuns<SavedRun>(board.id)) {
@@ -297,7 +298,8 @@ function newRun(board: KanbanBoard, record: KanbanProjectRecord, request: Kanban
         state:'preparing',stage:'planning',createdAt: Date.now(), updatedAt: Date.now(), record, settings:structuredClone(board.settings), automation: structuredClone(board.automation)};
 }
 function runCompletion(items:KanbanItem[],all:KanbanItem[]):KanbanRecordExecution['completion'] {
-    const outcomes=items.map(item=>projectKanbanTask(item,undefined,Date.now(),all).completion);
+    const project=createTaskProjector(undefined,Date.now(),all);
+    const outcomes=items.map(item=>project(item).completion);
     if(outcomes.includes('mixed'))return 'mixed';
     if(outcomes.includes('waived'))return 'waived';
     return 'children';

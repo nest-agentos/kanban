@@ -12,7 +12,7 @@ export function kanbanExecutionLimits(policy:Pick<KanbanPolicy,'maxInProgress'|'
 }
 export {DEFAULT_KANBAN_WORK_TYPES, executableWorkItem,kanbanChildWorkType} from './configuration';
 export type {KanbanTaskSnapshot,KanbanTaskSnapshotOptions,KanbanPreparedTask,KanbanTaskRead} from './task-snapshot';
-export type {KanbanActor, KanbanEstimate, KanbanPolicy, KanbanParticipant, KanbanAssignment, KanbanItem, KanbanBoard, KanbanEvent, KanbanCommand, KanbanRequest, KanbanBoardSummary, KanbanService, KanbanBoardInput} from './contracts';
+export type {KanbanActor, KanbanEstimate, KanbanPolicy, KanbanParticipant, KanbanAssignment, KanbanItem, KanbanBoard, KanbanEvent, KanbanCommand, KanbanRequest, KanbanBoardSummary, KanbanBoardHeader, KanbanItemContext, KanbanService, KanbanBoardInput} from './contracts';
 export type {KanbanSuggestionKind, KanbanSuggestionQuery, KanbanSuggestion, KanbanSuggestionPage} from './suggestions';
 export type {KanbanSourceRef, KanbanDiscoveryChange, KanbanDiscoveryBatch} from './source';
 export type {KanbanDecisionDependency, KanbanText, KanbanAmendment, KanbanProjectRecord, KanbanRecordActivity, KanbanRecordParticipationTarget, KanbanRecordProgress, KanbanRecordInput, KanbanRecordSummary, KanbanRecordQuery, KanbanRecordPage} from './context';

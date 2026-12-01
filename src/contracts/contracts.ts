@@ -128,11 +128,19 @@ export function isKanbanHumanChecklistTask(board:Pick<KanbanBoard,'scope'|'autom
 }
 export const isGeneratedChecklistId = (id:string):boolean => /^manual-[a-f0-9]{40}$/.test(id);
 export type KanbanBoardSummary = Omit<KanbanBoard, 'items' | 'deferredVerifications'> & {attention?:{board:number;decision:number;log:number};executionPhase?: ReturnType<typeof import('./board-control').boardControlPhase>; items: Array<Pick<KanbanItem, 'id' | 'title' | 'number' | 'taskType'>>};
+export type KanbanBoardHeader = Omit<KanbanBoard, 'items'>;
+export type KanbanItemContext = {board: KanbanBoardHeader; item: KanbanItem; archive?: Omit<KanbanArchivedItem, 'item'>};
+
 export interface KanbanService {
+    /** Host-only reads for consumers that only need metadata or one item. */
+    boardHeaders?():Promise<KanbanBoardHeader[]>;
+    boardHeader?(boardId: string): Promise<KanbanBoardHeader>;
+    itemContext?(boardId: string, itemId: string): Promise<KanbanItemContext>;
     workflow(boardId: string): Promise<import('./workflow').KanbanWorkflowState>;
 
     resolve(reference: string): Promise<import('./references').KanbanReferenceTarget>;
     suggest(boardId: string, query: import('./suggestions').KanbanSuggestionQuery): Promise<import('./suggestions').KanbanSuggestionPage>;
+    decisionRecords?(boardId:string,query:KanbanRecordQuery):Promise<KanbanRecordPage>;
     records(boardId: string, query?: KanbanRecordQuery): Promise<KanbanRecordPage>;
     record(boardId: string, recordId: string): Promise<KanbanProjectRecord>;
     currentPrincipal(): Promise<KanbanPrincipal>;

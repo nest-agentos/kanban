@@ -1,4 +1,5 @@
-import {projectKanbanTask,type KanbanBoard,type KanbanItem,type KanbanService} from '../contracts';
+import {createTaskProjector} from '../contracts/task-projection';
+import {type KanbanBoard,type KanbanItem,type KanbanService} from '../contracts';
 import {sha256HexSync} from '../utils';
 import type {KanbanAutomationJournal} from './automation-journal';
 import {coordinateOperation} from './operation-runner';
@@ -15,13 +16,15 @@ interface Options {service:KanbanService;journal:KanbanAutomationJournal;
 export function createTaskCoordinator(options:Options) {
     return async(board:KanbanBoard,active:()=>boolean)=>{
         if(!board.automation)return;
-        const workflow=await options.service.workflow(board.id);
-        for(const parent of board.items.filter(item=>item.planning?.execution==='children'&&item.planning.coordination&&!item.deletedAt&&item.status!=='cancelled')) {
+        const parents=board.items.filter(item=>item.planning?.execution==='children'&&item.planning.coordination&&!item.deletedAt&&item.status!=='cancelled');
+        if(!parents.length)return;
+        const project=createTaskProjector(await options.service.workflow(board.id),Date.now(),board.items);
+        for(const parent of parents){
             if(!active())return;
             if(parent.control?.action==='cancel')continue;
             const admission=board.automation.enabled&&!board.executionControl?.paused&&!board.lifecycle&&parent.control?.action!=='pause';
             const children=board.items.filter(item=>item.planning?.parentId===parent.id&&!item.deletedAt).map(item=>{
-                const task=projectKanbanTask(item,workflow,Date.now(),board.items);
+                const task=project(item);
                 return {id:item.id,number:item.number,title:item.title,status:item.status,phase:task.phase,reason:task.reason,revision:item.revision,dependencies:item.planning?.dependencies??[]};
             }).sort((a,b)=>a.id.localeCompare(b.id));
             const snapshot={boardId:board.id,revision:board.revision,parent,children};

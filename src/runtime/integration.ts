@@ -70,7 +70,7 @@ export {requireOperationAuthority,type OperationOrigin,type OperationAuthorityPo
 
 export {invalidateReviewAnalysis,reviewSnapshotChange,revalidateMergeAdmission,prepareAutomaticReanalysis,settleRejectedMerge,type AnalysisReviewJob,type ReviewAnalysisPorts,type ReviewAnalysisPolicy} from './item-operation-analysis';
 
-export {createOperationPluginRegistry,type KanbanOperationPlugin,type KanbanOperationProvider,type KanbanOperationPluginContext} from './operation-plugins';
+export {createOperationPluginRegistry,type KanbanOperationPlugin,type KanbanOperationProvider,type KanbanOperationItemSnapshot,type KanbanOperationPluginContext} from './operation-plugins';
 
 export {initializeResourceIndex,indexResourceJob,resourceJobIndex,type ResourceJobJournal} from './resource-operation-index';
 

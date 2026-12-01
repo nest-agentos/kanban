@@ -146,7 +146,7 @@ function supersede(state: KanbanState, record: KanbanProjectRecord, now: number)
     requireValue(previous?.kind === 'decision' && previous.status === 'confirmed', 'SUPERSEDED_RECORD_CHANGED');
     previous.status = 'superseded'; previous.supersededBy = record.id; previous.revision++; previous.updatedAt = now;
 }
-export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary)): KanbanRecordPage {
+export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary), all=false): KanbanRecordPage {
     const {cursor, ...filter} = query, limit = query.limit ?? 50;
     requireValue(Number.isSafeInteger(limit) && limit > 0 && limit <= 200, 'INVALID_LIMIT');
     if (query.kind) requireValue(['log', 'decision'].includes(query.kind), 'INVALID_RECORD_KIND');
@@ -172,8 +172,8 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
         && (!query.itemId || record.itemIds.includes(query.itemId)) && (!query.status || query.status === record.status)
         && (!search || `${record.title} ${record.id}`.toLowerCase().includes(search)))
         .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-    const items = matched.slice(offset, offset + limit);
-    return {revision: state.board.revision, total: matched.length, items, ...(offset + limit < matched.length
+    const items=all?matched:matched.slice(offset,offset+limit);
+    return {revision: state.board.revision, total: matched.length, items, ...(!all&&offset+limit<matched.length
         ? {nextCursor: encodeURIComponent(JSON.stringify({revision: state.board.revision, filter: digest, offset: offset + limit}))} : {})};
 }
 

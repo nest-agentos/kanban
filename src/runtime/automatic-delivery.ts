@@ -33,7 +33,7 @@ export function automaticDelivery(options:Options) {
         if(options.scopeId&&item.status!=='cancelled')await scanItem(options,board,item,await options.service.workflow(boardId));
     },scan:async()=>{
         if(!options.automatic)return;
-        for(const entry of await options.service.catalog()) {
+        for(const entry of await (options.service.boardHeaders?.()??options.service.catalog())) {
             if(!options.active())return;
             if(entry.automation?.enabled!==false&&!entry.executionControl?.paused&&!entry.lifecycle)await scanBoard(options,await options.service.read(entry.id));
         }
@@ -41,10 +41,11 @@ export function automaticDelivery(options:Options) {
 }
 async function scanBoard(options:Options,board:KanbanBoard) {
     if(!board.automation?.enabled||board.executionControl?.paused||board.lifecycle)return;
+    const candidates=board.items.filter(item=>!item.deletedAt&&item.control?.action!=='cancel'&&['review','completed'].includes(item.status));
+    if(!candidates.length)return;
     const workflow=await options.service.workflow(board.id);
-    for(const item of board.items) {
+    for(const item of candidates) {
         if(!options.active())return;
-        if(item.deletedAt||item.control?.action==='cancel'||!['review','completed'].includes(item.status))continue;
         if(await options.automatic!(board,item))await scanItem(options,board,item,workflow);
     }
 }

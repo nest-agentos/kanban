@@ -23,6 +23,10 @@ export interface KanbanReadView {
 export interface KanbanStore {
     /** Validate a new recurring run using the same transaction as its journal commit. */
     assertRecurrenceAdmission?(tx:import('@nestos/vfs-core').ISeqFileTransaction,boardId:string,recordId:string,revision:number):Promise<void>;
+    heads?(ids:string[]):Promise<KanbanBoard[]>;
+    head?(boardId:string):Promise<{board:KanbanBoard;sequence:number;generation?:string}|null>;
+    pointRecord?(boardId:string,id:string,authorize:(board:KanbanBoard)=>Promise<void>):Promise<import('./contracts').KanbanProjectRecord>;
+    pointItem?(boardId:string,itemId:string,authorize:(board:KanbanBoard)=>Promise<void>,project?:boolean):Promise<KanbanPointItem>;
     entity?(boardId: string, kind: 'item' | 'record', id: string): Promise<KanbanStoredEntity | null>;
     boardId?(number: number): Promise<string | null>;
     view?(id: string): Promise<KanbanReadView | null>;
@@ -30,8 +34,16 @@ export interface KanbanStore {
     archived(boardId: string, itemId: string): Promise<KanbanArchivedItem | null>;
     events(id: string, after: number, limit: number, through: number): Promise<KanbanEvent[]>;
     read(id: string): Promise<KanbanState | null>;
+    /** Prepare against the same snapshot used by the reducer and conditional publication. */
+    updatePrepared?(id:string,operationId:string,fingerprint:string,
+        prepare:(state:KanbanState|null)=>Promise<void>,change:(state:KanbanState|null)=>KanbanState):Promise<KanbanState>;
     update(id: string, operationId: string, fingerprint: string,
         change: (state: KanbanState | null) => KanbanState): Promise<KanbanState>;
+}
+export interface KanbanPointItem {
+    context:import('./contracts').KanbanItemContext;
+    /** Complete projection inputs for a direct item with no related tasks. */
+    workflow?:import('./contracts').KanbanWorkflowState;
 }
 export interface KanbanStoredEntity {
     view: KanbanReadView;

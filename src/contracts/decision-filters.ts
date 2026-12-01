@@ -14,8 +14,9 @@ export function decisionRecordsQuery(query:KanbanDecisionQuery):KanbanRecordQuer
         ...(query.resource?{resource:query.resource}:{}),...(query.resources?.length?{resources:query.resources}:{})};
 }
 
-export async function readDecisionRecords(service: Pick<KanbanClient,'records'>,boardId:string,query:KanbanDecisionQuery) {
+export async function readDecisionRecords(service: Pick<KanbanClient,'records'|'decisionRecords'>,boardId:string,query:KanbanDecisionQuery) {
     const filter=decisionRecordsQuery(query);
+    if(service.decisionRecords)return service.decisionRecords(boardId,filter);
     const first=await service.records(boardId,filter);
     if(!first.nextCursor)return first;
     const items=[...first.items],ids=new Set(items.map(row=>row.id)),cursors=new Set<string>();

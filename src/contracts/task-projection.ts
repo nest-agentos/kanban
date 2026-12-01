@@ -1,4 +1,4 @@
-import {taskCleanupAllowed} from './task-cleanup';
+import {taskCleanupWithRelations,taskRelations,type TaskRelations} from './task-cleanup';
 import type {KanbanDispatch,KanbanItem,KanbanItemSummary,KanbanWorkflowState,KanbanTaskProjection,KanbanTaskPhase} from './index';
 
 type Item=Pick<KanbanItem,'acceptanceResult'|'repairPending'|'executionEpoch'|'restartPending'|'deletedAt'|'id'|'status'|'createdAt'|'launch'|'analysis'|'control'|'issues'|'blocked'|'externalRefs'|'planning'>&Pick<KanbanItemSummary,'executionCheckWaivers'>;
@@ -13,14 +13,36 @@ export function taskDue(item:Item,now:number):boolean {
 }
 /** Ordered evidence projection shared by storage queries, CLI and UI. Session idle never proves acceptance. */
 export function projectKanbanTask(item:Item,workflow?:KanbanWorkflowState,now=Date.now(),all:Related[]=[]):KanbanTaskProjection {
-    const dispatch=Object.values(workflow?.dispatches??{}).filter(d=>d.itemId===item.id&&d.executionEpoch===item.executionEpoch).sort((a,b)=>b.attempt-a.attempt)[0];
-    const fact=(item.restartPending?{phase:'cancelling' as const,reason:'DEPENDENCY_RESTART_PENDING',actions:[]}:undefined)??terminalFact(item)??controlFact(item)??repairFact(item,all)??issueFact(item,dispatch)??failureFact(item,dispatch)??executionFact(item,dispatch)??analysisFact(item)??groupFact(item,workflow,now,all)??waitingFact(item,now,all,workflow);
+    return createTaskProjector(workflow,now,all)(item);
+}
+
+export function createTaskProjector(workflow:KanbanWorkflowState|undefined,now:number,all:Related[]) {
+    const relations=taskRelations(workflow,all), projected=new Map<Item,KanbanTaskProjection>();
+    const project=(item:Item):KanbanTaskProjection=>{
+        const known=projected.get(item);
+        if(known)return known;
+        const task=projectTask(item,relations,now,project);
+        projected.set(item,task);
+        return task;
+    };
+    return project;
+}
+
+function latestDispatch(rows:KanbanDispatch[],matches:(row:KanbanDispatch)=>boolean):KanbanDispatch|undefined {
+    let latest:KanbanDispatch|undefined;
+    for(const row of rows)if(matches(row)&&(!latest||row.attempt>latest.attempt))latest=row;
+    return latest;
+}
+
+function projectTask(item:Item,relations:TaskRelations,now:number,project:(item:Item)=>KanbanTaskProjection):KanbanTaskProjection {
+    const dispatch=latestDispatch(relations.dispatches.get(item.id)??[],row=>row.executionEpoch===item.executionEpoch);
+    const fact=(item.restartPending?{phase:'cancelling' as const,reason:'DEPENDENCY_RESTART_PENDING',actions:[]}:undefined)??terminalFact(item)??controlFact(item)??repairFact(item,relations)??issueFact(item,dispatch)??failureFact(item,dispatch)??executionFact(item,dispatch)??analysisFact(item)??groupFact(item,relations,project)??waitingFact(item,now,relations);
     const extra: KanbanTaskProjection['actions'] = [];
     if (!['completed','cancelled'].includes(item.status) && item.control?.action !== 'cancel') {
         if (!fact.actions?.includes('cancel')) extra.push('cancel');
         if (item.status !== 'review' && !fact.actions?.includes('pause') && !fact.actions?.includes('resume') && (dispatch?.controlCapabilities?.pause === 'boundary' || !dispatch)) extra.push('pause');
     }
-    return {...fact,...(fact.phase==='completed'?{completion:completionOutcome(item,all)}:{}),cleanupAllowed:taskCleanupAllowed(item,workflow,all as KanbanItemSummary[]),startAt:taskStartAt(item),dispatchId:dispatch?.id,sessionId:dispatch?.executionSessionId,
+    return {...fact,...(fact.phase==='completed'?{completion:completionOutcome(item,relations)}:{}),cleanupAllowed:taskCleanupWithRelations(item,relations),startAt:taskStartAt(item),dispatchId:dispatch?.id,sessionId:dispatch?.executionSessionId,
         actions:item.deletedAt === undefined ? [...fact.actions??[],...extra,...(item.planning?.execution==='children'||dispatch||item.launch?.admittedAt!==undefined||['claimed','review','completed'].includes(item.status)?['fix' as const]:[]),...(dispatch?.executionSessionId?['open-session' as const]:[])].filter(action=>item.planning?.execution!=='children'||['cancel','delete','fix',...(item.planning?.coordination?['pause','resume']:[])].includes(action)) : []};
 }
 function terminalFact(item:Item):Fact|undefined {
@@ -51,10 +73,10 @@ function executionFact(item:Item,dispatch?:KanbanDispatch):Fact|undefined {
     if(dispatch?.outcome==='prepared')return {phase:'preparing'};
     if(dispatch?.outcome==='running'||item.status==='claimed')return {phase:'running',actions:dispatch?.controlCapabilities?.pause==='boundary'?['pause']:[]};
 }
-function waitingFact(item:Item,now:number,all:Related[],workflow?:KanbanWorkflowState):Fact {
+function waitingFact(item:Item,now:number,relations:TaskRelations):Fact {
     const analysis=analysisFact(item);if(analysis)return analysis;
-    const dependency=item.planning?.dependencies.find(id=>all.find(i=>i.id===id)?.status!=='completed');
-    if(dependency)return {phase:'waiting-dependency',reason:dependencyReason(dependency,all,workflow)+':'+dependency,actions:item.launch?.admittedAt===undefined?['edit','cancel']:[]};
+    const dependency=item.planning?.dependencies.find(id=>relations.items.get(id)?.status!=='completed');
+    if(dependency)return {phase:'waiting-dependency',reason:dependencyReason(dependency,relations)+':'+dependency,actions:item.launch?.admittedAt===undefined?['edit','cancel']:[]};
     if(item.planning?.execution==='children')return {phase:'waiting-dependency',reason:'CHILDREN_UNFINISHED',actions:[]};
     if(taskEditing(item,now))return {phase:'waiting-start',reason:'EDIT_LEASE_ACTIVE'};
     if(item.launch?.admittedAt!==undefined)return {phase:'queued'};
@@ -66,11 +88,11 @@ function analysisFact(item:Item):Fact|undefined {
     if(item.analysis?.state==='analyzing')return {phase:'analyzing'};
 }
 
-function groupFact(item:Item,workflow:KanbanWorkflowState|undefined,now:number,all:Related[]):Fact|undefined {
+function groupFact(item:Item,relations:TaskRelations,project:(item:Item)=>KanbanTaskProjection):Fact|undefined {
     if(item.planning?.execution!=='children')return;
-    const children=all.filter(row=>row.planning?.parentId===item.id&&row.deletedAt===undefined&&row.createdAt!==undefined);
+    const children=(relations.children.get(item.id)??[]).filter(row=>row.deletedAt===undefined&&row.createdAt!==undefined);
     if(!children.length)return {phase:'waiting-dependency',reason:'CHILDREN_UNFINISHED'};
-    const tasks=children.map(child=>projectKanbanTask(child as Item,workflow,now,all));
+    const tasks=children.map(child=>project(child as Item));
     const phases=tasks.map(task=>task.phase);
     const blocker=[['error','GROUP_CHILD_ERROR'],['unknown','GROUP_CHILD_UNCONFIRMED'],['waiting-input','GROUP_INPUT_REQUIRED']] as const;
     for(const [phase,reason] of blocker){
@@ -84,26 +106,26 @@ function groupFact(item:Item,workflow:KanbanWorkflowState|undefined,now:number,a
     return {phase:'waiting-dependency',reason:phases.every(phase=>phase==='completed')?'GROUP_SETTLEMENT_PENDING':'CHILDREN_UNFINISHED'};
 }
 
-function repairFact(item:Item,all:Related[]):Fact|undefined {
-    if(item.repairPending&&all.find(row=>row.id===item.repairPending!.itemId)?.status!=='completed')return {phase:'waiting-dependency',reason:'DEPENDENCY_UNFINISHED:'+item.repairPending.itemId};
+function repairFact(item:Item,relations:TaskRelations):Fact|undefined {
+    if(item.repairPending&&relations.items.get(item.repairPending.itemId)?.status!=='completed')return {phase:'waiting-dependency',reason:'DEPENDENCY_UNFINISHED:'+item.repairPending.itemId};
 }
 
-function dependencyReason(id:string,all:Related[],workflow?:KanbanWorkflowState):string {
-    const item=all.find(row=>row.id===id);if(!item||item.deletedAt!==undefined)return 'DEPENDENCY_MISSING';
+function dependencyReason(id:string,relations:TaskRelations):string {
+    const item=relations.items.get(id);if(!item||item.deletedAt!==undefined)return 'DEPENDENCY_MISSING';
     if(item.status==='cancelled')return 'DEPENDENCY_CANCELLED';
-    const dispatch=Object.values(workflow?.dispatches??{}).filter(row=>row.itemId===id).sort((a,b)=>b.attempt-a.attempt)[0];
+    const dispatch=latestDispatch(relations.dispatches.get(id)??[],()=>true);
     return dispatch&&['failed','rejected'].includes(dispatch.outcome)?'DEPENDENCY_FAILED':'DEPENDENCY_UNFINISHED';
 }
 
 /** Completion is task settlement; waived requirements never become passed checks. */
-function completionOutcome(item: Item, all: Related[], seen = new Set<string>()): KanbanTaskProjection['completion'] {
+function completionOutcome(item: Item, relations:TaskRelations, seen = new Set<string>()): KanbanTaskProjection['completion'] {
     if (seen.has(item.id)) return;
     seen = new Set(seen).add(item.id);
     if(item.executionCheckWaivers?.length)return 'mixed';
     if (item.acceptanceResult?.outcome === 'waived') return 'waived';
     if (item.planning?.execution === 'children') {
-        const children = all.filter(row => row.planning?.parentId === item.id && row.deletedAt === undefined);
-        const outcomes = children.map(row => completionOutcome(row as Item, all, seen));
+        const children = (relations.children.get(item.id)??[]).filter(row => row.deletedAt === undefined);
+        const outcomes = children.map(row => completionOutcome(row as Item, relations, seen));
         if (outcomes.includes('mixed')) return 'mixed';
         const waived = outcomes.filter(outcome => outcome === 'waived').length;
         if (waived) return waived === children.length ? 'waived' : 'mixed';

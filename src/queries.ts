@@ -1,6 +1,6 @@
 import {managementRoots,managementGroups,managementGrouping,planningPoolOrder,compareItemNumbers} from './query-groups';
 import {kanbanColumnStatus,kanbanTaskType,kanbanAttentionRank,kanbanTaskListState,kanbanTaskListViews} from './contracts';
-import {projectKanbanTask} from './contracts/task-projection';
+import {createTaskProjector} from './contracts/task-projection';
 import {kanbanReference} from './contracts';
 import type {KanbanItemPage, KanbanItemQuery, KanbanItemSummary, KanbanOverview,KanbanProgress,KanbanTaskProjection} from './contracts';
 import type {KanbanState} from './ports';
@@ -19,21 +19,35 @@ export function queryItems(state: KanbanState, query: KanbanItemQuery = {}, all 
     const {cursor, limit = 50, ...filters} = query;
     validateQuery(query,limit,filters);
     const fingerprint = JSON.stringify(Object.fromEntries(Object.entries({...filters, view: filters.view ?? 'ready'}).sort(([a], [b]) => a.localeCompare(b)))), revision = state.board.revision;
-    all = all.map(item => ({...item, task: applyDeliveryPhase(projectKanbanTask(item, state.workflow, now, all),delivery?.get(item.id))}));
-    const selected = all.filter(item => matchesQuery(item, filters, state.board));
-    const grouped = managementGrouping(query);
-    const filteredGroup = kanbanTaskListViews.some(view=>view===query.view);
-    const ordered = (grouped?managementRoots(selected,all):selected).sort(itemOrder(query));
-    const matches = grouped?planningPoolOrder(ordered):ordered;
+    const project=createTaskProjector(state.workflow,now,all);
+    const projected=new Map<KanbanItemSummary,KanbanItemSummary>();
+    const task=(item:KanbanItemSummary)=>{
+        const existing=projected.get(item);
+        if(existing)return existing;
+        const value={...item,task:applyDeliveryPhase(project(item),delivery?.get(item.id))};
+        projected.set(item,value);
+        return value;
+    };
+    const selected=all.filter(item=>matchesQuery(item,filters,state.board)).map(task)
+        .filter(item=>(!filters.phase||item.task?.phase===filters.phase)&&matchesView(item,filters.view??'ready'));
+    const grouped=managementGrouping(query),withTasks=grouped?all.map(task):all;
+    const ordered=(grouped?managementRoots(selected,withTasks):selected).sort(itemOrder(query));
+    const matches=grouped?planningPoolOrder(ordered):ordered;
     const deliveryRevision=delivery?.size?sha256HexSync(JSON.stringify([...delivery].sort(([a],[b])=>a.localeCompare(b)))):undefined;
     const start=queryPageStart(cursor,matches,fingerprint,revision,deliveryRevision);
-    const progress = progressByParent(state, all);
-    all=all.map(item=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})}));
-    const enriched=new Map(all.map(item=>[item.id,item]));
-    const items = matches.slice(start, start + limit).map(item => enriched.get(item.id)!);
-    return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,all,new Set(selected.map(row=>row.id)),filteredGroup)}:{}),...(query.parentId?{progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),parentTask:all.find(item=>item.id===query.parentId)?.task}:{}), ...(start + items.length < matches.length ? {
-        nextCursor: JSON.stringify({revision, after: items.at(-1)!.id, filter: fingerprint,deliveryRevision}),
-    } : {})};
+    const page=matches.slice(start,start+limit);
+    const progress=progressByParent(state,all,task,grouped?undefined:new Set(page.map(item=>item.id)));
+    const enrich=(item:KanbanItemSummary)=>({...item,taskType:kanbanTaskType(item),...(progress.has(item.id)?{progress:progress.get(item.id)}:{})});
+    const items=page.map(enrich),filteredGroup=kanbanTaskListViews.some(view=>view===query.view);
+    return {revision,boardNumber:state.board.number,total:matches.length,items,...(grouped?{groups:managementGroups(items,withTasks.map(enrich),new Set(selected.map(row=>row.id)),filteredGroup)}:{}),...parentProjection(query.parentId,all,matches,task),...(start+items.length<matches.length?
+        {nextCursor:JSON.stringify({revision,after:items.at(-1)!.id,filter:fingerprint,deliveryRevision})}:{})};
+}
+
+function parentProjection(parentId:string|undefined,all:KanbanItemSummary[],matches:KanbanItemSummary[],project:(item:KanbanItemSummary)=>KanbanItemSummary) {
+    if(!parentId)return;
+    const parent=all.find(item=>item.id===parentId);
+    return {progress:childProgress(matches),attentionItems:matches.filter(item=>['waiting-input','error','unknown','review'].includes(item.task?.phase??'')),
+        parentTask:parent?project(parent).task:undefined};
 }
 function validateQuery(query:KanbanItemQuery,limit:number,filters:KanbanItemQuery):void {
     requireValue(query.groupBy===undefined||query.groupBy==='management','INVALID_GROUPING');
@@ -83,8 +97,6 @@ function matchesQuery(item: KanbanItemSummary, query: Omit<KanbanItemQuery, 'cur
     if(query.excludeArchived&&item.archivedAt!==undefined)return false;
     if (item.deletedAt !== undefined && !query.includeDeleted) return false;
     if (query.restartedFrom !== undefined && item.restartedFrom !== query.restartedFrom) return false;
-    if (query.phase && item.task?.phase !== query.phase) return false;
-    if (!matchesView(item, query.view ?? 'ready')) return false;
     for (const field of ['area', 'milestone', 'parentId', 'kind'] as const) if (query[field] !== undefined && item.planning[field] !== query[field]) return false;
     if (query.reference && !item.externalRefs?.some(r => r.system === query.reference!.system && r.id === query.reference!.id)) return false;
     if (query.sessionId && !item.sessionIds.includes(query.sessionId)) return false;
@@ -112,15 +124,20 @@ export function overview(state: KanbanState, now: number, items = state.board.it
         limits: limits(state)};
 }
 
-function progressByParent(state: KanbanState, all: KanbanItemSummary[]): Map<string, NonNullable<KanbanItemSummary['progress']>> {
+function progressByParent(state:KanbanState,all:KanbanItemSummary[],project:(item:KanbanItemSummary)=>KanbanItemSummary,
+    targets?:ReadonlySet<string>):Map<string,KanbanProgress> {
     const byId = new Map(all.map(i => [i.id, i]));
     const result = new Map<string,KanbanProgress>();
     for (const item of all.filter(i => executable(state.board, i))) {
-        let parent = item.planning.parentId; const seen = new Set<string>();
+        let parent=item.planning.parentId;const seen=new Set<string>();
         while (parent && !seen.has(parent)) {
-            seen.add(parent); const progress = result.get(parent) ?? emptyTaskProgress();
-            addTaskProgress(progress,item.task?.phase);
-            result.set(parent, progress); parent = byId.get(parent)?.planning.parentId;
+            seen.add(parent);
+            if(!targets||targets.has(parent)){
+                const progress=result.get(parent)??emptyTaskProgress();
+                addTaskProgress(progress,project(item).task?.phase);
+                result.set(parent,progress);
+            }
+            parent=byId.get(parent)?.planning.parentId;
         }
     }
     return result;

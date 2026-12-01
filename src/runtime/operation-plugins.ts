@@ -4,12 +4,15 @@ import type {KanbanRuntimeContext,KanbanRuntimeExtension} from './runtime-ports'
 import {sha256HexSync} from '../utils';
 import {requireValue} from '../rules';
 export interface KanbanOperationProvider {
+    /** Direct items may be projected from an authorized board header and the selected body. */
+    supportsScopedRead?:boolean;
     applies?(board:KanbanBoard,item:KanbanItem):Promise<boolean>|boolean;
-    itemOperations(board:string,item:string):Promise<KanbanItemOperations>;
+    itemOperations(board:string,item:string,snapshot?:KanbanOperationItemSnapshot):Promise<KanbanItemOperations>;
     runItemOperation(board:string,request:KanbanItemOperationRequest):Promise<KanbanItemOperations>;
     bindItemOperation?(board:string,request:KanbanItemOperationBinding):Promise<KanbanItemOperations>;
     scan?():Promise<void>;quiesce?():Promise<void>;dispose?():Promise<void>;
 }
+export interface KanbanOperationItemSnapshot {board:KanbanBoard; item:KanbanItem; archived:boolean}
 export type KanbanOperationPluginContext=Pick<KanbanRuntimeContext,'service'|'journal'|'workLog'>;
 export interface KanbanOperationPlugin extends KanbanOperationPluginDescriptor {
     create(context:KanbanOperationPluginContext):KanbanOperationProvider;
@@ -26,15 +29,31 @@ export async function createOperationPluginRegistry(context:KanbanRuntimeContext
         scan:()=>lifecycle(entries,'scan'),quiesce:()=>lifecycle(entries,'quiesce'),dispose:()=>lifecycle(entries,'dispose')};
 }
 async function applicable(context:KanbanRuntimeContext,entries:Entry[],board:string,item:string):Promise<Entry[]> {
-    const current=await context.service.read(board),detail=await context.service.item(board,item),selected:Entry[]=[];
-    for(const entry of entries)if(!entry.provider.applies||await entry.provider.applies(current,detail.item))selected.push(entry);
+    const snapshot=await readItemSnapshot(context,board,item),selected:Entry[]=[];
+    for(const entry of entries)if(!entry.provider.applies||await entry.provider.applies(snapshot.board,snapshot.item))selected.push(entry);
     return selected;
 }
+async function readItemSnapshot(context:KanbanRuntimeContext,boardId:string,itemId:string):Promise<KanbanOperationItemSnapshot> {
+    const {service}=context,board=await service.read(boardId);
+    const item=board.items?.find(row=>row.id===itemId);
+    if(item)return {board,item,archived:false};
+    const detail=await (service.itemContext?.(boardId,itemId)??service.item(boardId,itemId));
+    return {board,item:detail.item,archived:!!detail.archive};
+}
+async function readProjectionSnapshot(context:KanbanRuntimeContext,entries:Entry[],board:string,item:string):Promise<KanbanOperationItemSnapshot> {
+    const {service}=context;
+    if(service.itemContext&&entries.every(entry=>entry.provider.supportsScopedRead)){
+        const detail=await service.itemContext(board,item),planning=detail.item.planning;
+        if(!detail.archive&&!planning?.parentId&&planning?.execution!=='children')
+            return {board:{...detail.board,items:[detail.item]},item:detail.item,archived:false};
+    }
+    return readItemSnapshot(context,board,item);
+}
 async function readOperations(context:KanbanRuntimeContext,entries:Entry[],board:string,item:string):Promise<KanbanItemOperations> {
-    const current=await context.service.read(board),detail=await context.service.item(board,item);
+    const snapshot=await readProjectionSnapshot(context,entries,board,item);
     const values=await Promise.all(entries.map(async entry=>{
-        try{if(entry.provider.applies&&!await entry.provider.applies(current,detail.item))return;
-            return {...entry.plugin,view:tag(await entry.provider.itemOperations(board,item),entry.plugin.id)};
+        try{if(entry.provider.applies&&!await entry.provider.applies(snapshot.board,snapshot.item))return;
+            return {...entry.plugin,view:tag(await entry.provider.itemOperations(board,item,snapshot),entry.plugin.id)};
         }catch(error){const code=safeCode(error,'OPERATION_PLUGIN_READ_FAILED');
             context.journal.diagnostic({operationId:entry.plugin.id,boardId:board,itemId:item,stage:'operation.plugin.read',result:'failure',code,durationMs:0});
             return {...entry.plugin,view:{pluginId:entry.plugin.id,revision:sha256HexSync(JSON.stringify([entry.plugin.id,entry.plugin.version,code])),code,operations:[]}};}

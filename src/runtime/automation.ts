@@ -41,10 +41,11 @@ export function createKanbanAutomation(options:KanbanAutomationOptions) {
 }
 async function scanBoards(options:KanbanAutomationOptions,bridges:Map<string,Bridge>,active:()=>boolean):Promise<void> {
     const errors:unknown[]=[];
-    for(const entry of await options.service.catalog()) {
+    for(const entry of await (options.service.boardHeaders?.()??options.service.catalog())) {
         if(!active())return;
         const started=Date.now();
         try {
+            if(options.service.boardHeaders&&!entry.automation&&!options.controls)continue;
             const board=await options.service.read(entry.id);if(!active())return;
             if(!board.automation){await options.controls?.(board,options.service);continue;}
             const service=options.serviceFor(board.automation.coordinator);
