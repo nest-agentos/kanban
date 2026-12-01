@@ -16,6 +16,7 @@ export type KanbanTaskPhase = 'waiting-start' | 'analyzing' | 'queued' | 'waitin
     | 'cancelling' | 'pausing' | 'paused' | 'resuming' | 'waiting-input' | 'error' | 'review' | 'completed' | 'cancelled' | 'unknown' | 'waiting-verification';
 export interface KanbanTaskProjection {
     blockingChild?:{id:string;title?:string};
+    verification?: import('./batch-verification').KanbanVerificationStatus[];
     completion?: 'accepted' | 'waived' | 'mixed' | 'children';
     cleanupAllowed?: boolean;
     phase: KanbanTaskPhase; reason?: string; reasonDetail?:string; startAt?: number; sessionId?: string; dispatchId?: string;

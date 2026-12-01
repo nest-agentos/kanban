@@ -56,6 +56,7 @@ export interface KanbanRecordProgress {
     reason?: string; boardId?:string; itemId?: string; sessionId?: string; lastActivityAt: number;
     sourceDelivered?:boolean;
     runtimeVerified?:boolean;
+    verification?: import('./batch-verification').KanbanVerificationStatus[];
 }
 export interface KanbanRecordAttentionDismissal {fingerprint:string;operationId:string;actor:KanbanPrincipal;at:number}
 export type KanbanRecordSummary = Omit<KanbanProjectRecord, 'content' | 'rationale' | 'sources' | 'recurrenceFence'> & {recurrencePending?:number;attentionDismissal?:KanbanRecordAttentionDismissal;progress?:KanbanRecordProgress;sessionIds:string[];attention?:'waiting-input'|'error'|'review';attentionCode?:string;attentionItemId?:string;attentionTasks?:Array<{itemId:string;title:string;phase:'waiting-input'|'error'|'unknown';purpose:'planning'|'execution';sessionId?:string}>};

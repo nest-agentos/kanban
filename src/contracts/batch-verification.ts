@@ -10,6 +10,9 @@ export interface KanbanBatchVerificationEntry {
     repairAttempts?: number; sessionResource?: string;
 }
 
+export type KanbanVerificationStatus = Pick<KanbanBatchVerificationEntry,
+    'boardId' | 'projectId' | 'batchId' | 'state' | 'code'>;
+
 export interface KanbanVerificationBatch {
     id: string; serviceId: string; version: string; sourceCommit: string;
     projectId?: string;

@@ -66,7 +66,7 @@ export type {KanbanRecordArchiveRequest,KanbanRecordArchiveResult} from './recor
 export {kanbanColumnStatus,kanbanAttentionRank,kanbanTaskListViews,kanbanTaskListState,type KanbanTaskListState} from './task-display';
 
 export type {KanbanDecisionRow,KanbanDecisionPage,KanbanDecisionSnapshot,KanbanDecisionQuery,DecisionSort} from './decision-page';
-export type {KanbanBatchVerificationState,KanbanBatchVerificationEntry,KanbanVerificationBatch,KanbanBatchVerificationPage,KanbanProjectVerificationTask} from './batch-verification';
+export type {KanbanBatchVerificationState, KanbanVerificationStatus,KanbanBatchVerificationEntry,KanbanVerificationBatch,KanbanBatchVerificationPage,KanbanProjectVerificationTask} from './batch-verification';
 export {DEFAULT_DECISION_SORT,decisionSorts} from './decision-page';
 export {decisionRowState,decisionRowPriority} from './decision-row-state';
 export {decisionSort,compareDecisionRows} from './decision-sort';

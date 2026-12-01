@@ -6,7 +6,8 @@ import {sha256HexSync} from '../utils';
 export function recordAttentionFingerprint(record:KanbanRecordSummary,conversations:KanbanRecordConversation[]=[]):string {
     const progress=record.progress;
     const sessions=conversations.filter(row=>row.recordId===record.id).map(row=>[row.id,row.state,row.code,row.lastActivityAt,row.pendingReports?.map(report=>[report.id,report.type])]).sort((a,b)=>String(a[0]).localeCompare(String(b[0])));
-    return sha256HexSync(JSON.stringify([record.id,record.revision,record.executionEpoch,record.updatedAt,progress?.state,progress?.reason,progress?.phase,progress?.itemId,progress?.groupIds,progress?.lastActivityAt,progress?.interactions?.map(row=>[row.itemId,row.sessionId,row.kind,row.requestIds]),sessions]));
+    return sha256HexSync(JSON.stringify([record.id,record.revision,record.executionEpoch,record.updatedAt,progress?.state,progress?.reason,progress?.phase,progress?.itemId,progress?.groupIds,progress?.lastActivityAt,progress?.interactions?.map(row=>[row.itemId,row.sessionId,row.kind,row.requestIds]),sessions,
+        ...(progress?.verification?.length?[progress.verification.map(row=>[row.boardId,row.projectId,row.state,row.code,row.batchId])]:[])]));
 }
 
 /** Viewing or acknowledging a discussion never changes its business outcome. */
