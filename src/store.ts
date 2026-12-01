@@ -1,3 +1,4 @@
+import {readSeqSnapshot} from './seq-read';
 import {restoreTaskIdentity} from './task-identity';
 import {numberEntities, boardCounterKey, boardNumberKey, counter, allocateBoardNumber, patchBoardNumber} from './numbering';
 import {recurrenceReservationPaused} from './recurrence-fence';
@@ -44,7 +45,7 @@ export class SeqKanbanStore implements KanbanStore {
         restoreTaskIdentity(record.item);const archived=(await this.view(boardId))?.state.archiveIndex?.find(item => item.id === itemId);record.item.number ??= archived?.number;record.item.subNumber ??= archived?.subNumber; return record;
     }
     private async load(id: string, receiptKey?: string): Promise<StoredBoard & {receipt?: string | null}> {
-        return this.fs.meta.seq!.transaction!(async tx => {
+        return readSeqSnapshot(this.fs.meta.seq!,this.path,async tx => {
             const raw = await tx.getEntry(this.path, key(id));
             return {raw, rows: await tx.getEntries(this.path, rowKeys(raw)), receipt: receiptKey ? await tx.getEntry(this.path, receiptKey) : undefined};
         });

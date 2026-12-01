@@ -14,7 +14,7 @@ import {normalizeActor, principal, principalKey, sameOwner} from './identity';
 import {queryItems, overview, applyDeliveryPhase} from './queries';
 import {summary} from './planning';
 import {viewFromState} from './storage-codec';
-import { reduce, related } from './reducer';
+import { reduce, related, scheduledScanAt } from './reducer';
 
 /** Optional host-owned service; no timer or model calls are started implicitly. */
 export function createKanbanModule(options: KanbanModuleOptions): KanbanModuleHandle { return new KanbanModule(options); }
@@ -22,6 +22,7 @@ export interface KanbanModuleHandle extends KanbanService {quiesce(): Promise<vo
 class KanbanModule implements KanbanService {
     private stopping = false;
     private readonly pending = new Set<Promise<unknown>>();
+    private readonly scanSchedule=new Map<string,{generation:string;dueAt:number}>();
     async quiesce(): Promise<void> {this.stopping = true; await Promise.allSettled([...this.pending]);}
     async dispose(): Promise<void> {await this.quiesce();}
     private readonly now;
@@ -81,6 +82,9 @@ class KanbanModule implements KanbanService {
     execute = (boardId: string, input: KanbanRequest): Promise<KanbanBoard> => this.guard(input.operationId, boardId, `execute:${input.command.type}`, async () => {
         const request = structuredClone(input); identity(request.operationId);
         const state = await this.readState(boardId);
+        return structuredClone((await this.executeState(boardId,request,state)).board);
+    });
+    private async executeState(boardId:string,request:KanbanRequest,state:KanbanState):Promise<KanbanState>{
         await this.authorize(state.board, request.command.type, request.command);
         requireValue(state.board.deletedAt === undefined, 'BOARD_DELETED');
         if (request.command.type === 'delete-board') await this.options.verifyDeletion?.(structuredClone(state.board));
@@ -108,8 +112,8 @@ class KanbanModule implements KanbanService {
             return reduce(current, request.command, this.actor, request.operationId, this.now(), this.id(), false, this.options.restartReferences);
         });
         await this.publishNotifications(boardId, request.operationId);
-        return structuredClone(result.board);
-    });
+        return result;
+    }
     events = (boardId: string, after: number | 'latest' = 0, limit = 100) => this.guard(this.id(), boardId, 'events', async () => {
         requireValue((after === 'latest' || typeof after === 'number' && Number.isSafeInteger(after) && after >= 0) && Number.isSafeInteger(limit) && limit > 0 && limit <= 500, 'INVALID_CURSOR');
         const {state} = await this.readView(boardId);
@@ -154,9 +158,7 @@ class KanbanModule implements KanbanService {
         const errors: unknown[] = [];
         for (const id of await this.options.store.ids()) {
             try {
-                const board = (await this.readState(id)).board;
-                if (board.deletedAt !== undefined) {await this.publishNotifications(id,this.id()); continue;}
-                await this.execute(board.id, { operationId: this.id(), expectedRevision: board.revision, command: { type: 'scan' } });
+                await this.scanBoard(id);
             }
             catch (error) {
                 if (!(error instanceof KanbanError) || !['REVISION_CONFLICT','FORBIDDEN'].includes(error.code)) errors.push(error);
@@ -164,6 +166,21 @@ class KanbanModule implements KanbanService {
         }
         if (errors.length) throw new AggregateError(errors, 'KANBAN_SCAN_FAILED');
     });
+    private async scanBoard(boardId:string):Promise<void>{
+        const view=this.options.store.view?await this.readView(boardId):undefined;
+        const operationId=this.id(),generation=view?.generation,cached=this.scanSchedule.get(boardId);
+        if(view?.state.board.deletedAt!==undefined){this.scanSchedule.delete(boardId);await this.publishNotifications(boardId,operationId);return;}
+        if(generation&&cached?.generation===generation&&this.now()<cached.dueAt){
+            await this.publishNotifications(boardId,operationId);
+            return;
+        }
+        const state=await this.readState(boardId);
+        if(state.board.deletedAt!==undefined){await this.publishNotifications(boardId,operationId);return;}
+        const request:KanbanRequest={operationId,expectedRevision:state.board.revision,command:{type:'scan'}};
+        const result=await this.guard(operationId,boardId,'execute:scan',()=>this.executeState(boardId,request,state));
+        if(generation)this.scanSchedule.set(boardId,{generation,dueAt:scheduledScanAt(result)});
+    }
+
     private async verifyRelease(board: KanbanBoard, command: KanbanRequest['command']): Promise<void> {
         if (command.type !== 'release-item') return;
         const item = board.items.find(i => i.id === command.itemId); requireValue(item?.owner && item.owner.token === command.token, 'OWNER_MISMATCH');

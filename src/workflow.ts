@@ -1,13 +1,12 @@
 import {waiveOperations} from './operation-waiver';
 import {boardAllowsStart} from './contracts/board-control';
 import {taskDue, taskEditing, taskStartAt} from './contracts/task-projection';
-import type {KanbanActor, KanbanCommand, KanbanWorkflowCommand, KanbanDispatch, KanbanArtifactRef} from './contracts';
+import type {KanbanActor, KanbanCommand, KanbanItem, KanbanWorkflowCommand, KanbanDispatch, KanbanArtifactRef} from './contracts';
 import {sameAutomationBinding, executableWorkItem} from './contracts';
 import type {KanbanState} from './ports';
 import {identity, requireValue} from './rules';
 import {principal} from './identity';
 import {publishPlan, requireCoordinator, type ApplyWorkCommand} from './workflow-plans';
-import {catalog} from './planning';
 import {executionObservationChanged} from './execution-observation';
 import {continueExecution} from './workflow-continuation';
 export function isWorkflowCommand(command: KanbanCommand): command is KanbanWorkflowCommand {
@@ -110,8 +109,9 @@ export function validateOutputs(outputs: KanbanArtifactRef[]): void {
         &&/^[a-f0-9]{64}$/.test(output.sha256)&&Number.isSafeInteger(output.bytes)&&output.bytes>=0,'INVALID_OUTPUT_REFERENCE');
 }
 export function refreshReady(state: KanbanState): void {
-    if(!state.workflow) return; const all=catalog(state), included=new Set(Object.values(state.workflow.plans).filter(plan=>plan.sealed).flatMap(plan=>plan.itemIds));
-    state.workflow.completedPlans=Object.values(state.workflow.plans).filter(plan=>plan.sealed&&plan.itemIds.every(id=>all.find(item=>item.id===id)?.status==='completed')).map(plan=>plan.id);
+    if(!state.workflow) return; const statuses=new Map<string,KanbanItem['status']>(), included=new Set(Object.values(state.workflow.plans).filter(plan=>plan.sealed).flatMap(plan=>plan.itemIds));
+    for(const item of [...state.board.items,...state.archiveIndex??[]])if(!statuses.has(item.id))statuses.set(item.id,item.status);
+    state.workflow.completedPlans=Object.values(state.workflow.plans).filter(plan=>plan.sealed&&plan.itemIds.every(id=>statuses.get(id)==='completed')).map(plan=>plan.id);
     state.workflow.ready=state.board.items.filter(item=>included.has(item.id)&&!item.restartPending&&executableWorkItem(state.board,item)&&['backlog','open'].includes(item.status)&&!item.owner&&!item.blocked&&(!item.control || item.control.action==='resume' && item.control.state==='resumed')
-        &&(item.planning?.dependencies ?? []).every(id=>all.find(other=>other.id===id)?.status==='completed')).sort((a,b)=>(a.planning?.priority??2)-(b.planning?.priority??2)).map(item=>item.id);
+        &&(item.planning?.dependencies ?? []).every(id=>statuses.get(id)==='completed')).sort((a,b)=>(a.planning?.priority??2)-(b.planning?.priority??2)).map(item=>item.id);
 }

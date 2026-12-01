@@ -1,4 +1,4 @@
-import {afterEach, expect, it} from 'vitest';
+import {afterEach, expect, it, vi} from 'vitest';
 import {createVFS, MemoryBackend} from '@nestos/vfs-core';
 import {SeqKanbanStore, createKanbanModule, type KanbanState} from '../src';
 import {ConditionalKanbanStore} from '../src/storage';
@@ -32,6 +32,47 @@ it('splits rows, externalizes large bodies and only updates the changed row', as
     expect(JSON.parse((await fs.meta.seq!.getEntry(path,'item/b/two'))!).title).toBe('Changed');
     expect((await SeqKanbanStore.open(fs, '/var/lib/kanban').then(store=>store.read('b')))!.board.items[0].responsibility).toHaveLength(6000);
 });
+it('uses a read snapshot for board rows and opens a write transaction only for a committed change',async()=>{
+    const {fs,store}=await fixture();
+    await store.update('b','seed','seed',()=>initial());
+    const seq=fs.meta.seq!,read=vi.fn(seq.readTransaction!.bind(seq)),write=vi.fn(seq.transaction!.bind(seq));
+    const observedSeq=new Proxy(seq,{get:(target,key)=>key==='readTransaction'?read:key==='transaction'?write:Reflect.get(target,key)});
+    const observedFs=new Proxy(fs,{get:(target,key)=>key==='meta'?{...fs.meta,seq:observedSeq}:Reflect.get(target,key)});
+    const observed=await SeqKanbanStore.open(observedFs,'/var/lib/kanban');
+    expect((await observed.read('b'))?.board.items).toHaveLength(2);
+    expect(read).toHaveBeenCalledOnce();
+    expect(write).not.toHaveBeenCalled();
+    await observed.update('b','edit','edit',current=>({...current!,board:{...current!.board,revision:2}}));
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(write).toHaveBeenCalledOnce();
+});
+
+it('skips idle scan body reads and reevaluates on the next deadline or manifest change',async()=>{
+    const {store}=await fixture();
+    let now=1000;
+    const service=createKanbanModule({store,actor:{kind:'human',id:'owner'},authorize:async()=>{},log(){},now:()=>now});
+    await service.create({id:'b',title:'Board',scope:{kind:'system'},members:[{kind:'human',id:'owner',responsibility:'Coordinate',roles:['coordinator','worker']}],policy:{backlogReviewMs:5000,requireEstimate:false}});
+    await service.execute('b',{operationId:'create',expectedRevision:1,command:{type:'create-item',
+        item:{id:'t',title:'Task',responsibility:'Deliver',acceptance:'Review'}}});
+    await service.scan();
+    await service.scan();
+    const read=vi.spyOn(store,'read'),update=vi.spyOn(store,'update');
+    now=5999;await service.scan();
+    expect(read).not.toHaveBeenCalled();
+    expect(update).not.toHaveBeenCalled();
+    now=6000;await service.scan();
+    expect(read).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+    expect((await service.events('b')).filter(event=>event.kind==='escalated')).toHaveLength(1);
+    await service.execute('b',{operationId:'other',expectedRevision:(await service.read('b')).revision,
+        command:{type:'create-item',item:{id:'other',title:'Other',responsibility:'Deliver',acceptance:'Review'}}});
+    read.mockClear();update.mockClear();
+    await service.scan();
+    expect(read).toHaveBeenCalledOnce();
+    expect(update).toHaveBeenCalledOnce();
+    expect((await service.events('b')).filter(event=>event.kind==='escalated')).toHaveLength(1);
+});
+
 it('reads legacy snapshots and receipts, migrating only on a successful new commit', async () => {
     const {fs,store} = await fixture(); const state = initial();
     await fs.meta.seq!.setEntries(path,{'board/b':JSON.stringify(state),'index':'["b"]','receipt/b/legacy':'old-fingerprint'});

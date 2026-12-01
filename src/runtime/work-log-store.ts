@@ -1,3 +1,4 @@
+import {readSeqSnapshot} from '../seq-read';
 import {FSError, type IFileSystem, type ISeqFileTransaction} from '@nestos/vfs-core';
 import type {KanbanProjectRecord, KanbanRecordSummary} from '../contracts';
 
@@ -36,7 +37,7 @@ export class KanbanWorkLogStore {
         });
     }
     async page(board: string, itemId: string | undefined, offset: number, limit: number) {
-        return this.fs.meta.seq!.transaction!(async tx => {
+        return readSeqSnapshot(this.fs.meta.seq!,this.path,async tx => {
             const rows: KanbanRecordSummary[] = [];
             const keyPrefix = itemId ? 'item/' + prefix(board) + encodeURIComponent(itemId) + '/' : 'summary/' + prefix(board);
             const page = await tx.walkEntries(this.path, entry => {rows.push(JSON.parse(entry.value)); return true;}, {keyPrefix, offset, limit});

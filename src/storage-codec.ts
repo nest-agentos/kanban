@@ -107,7 +107,7 @@ export function indexedView(raw: string | null): KanbanReadView | null {
     if (raw === null) return null;
     const parsed = JSON.parse(raw) as Manifest;
     if (parsed.layout === 2 && Array.isArray(parsed.itemIndex) && Array.isArray(parsed.recordIndex))
-        return {state: validateState(parsed.state), items: parsed.itemIndex.map(restoreTaskIdentity), records: parsed.recordIndex};
+        return {generation:parsed.generation,state: validateState(parsed.state), items: parsed.itemIndex.map(restoreTaskIdentity), records: parsed.recordIndex};
     return null;
 }
 export function viewFromState(state: KanbanState): KanbanReadView {

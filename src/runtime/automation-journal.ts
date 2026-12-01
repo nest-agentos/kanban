@@ -1,3 +1,4 @@
+import {readSeqSnapshot} from '../seq-read';
 import {randomUUID} from '../utils';
 import {safeCode} from './diagnostics';
 import type {RecordRun} from './record-progress-groups';
@@ -52,10 +53,7 @@ export class KanbanAutomationJournal {
     async runHistoryPage(board:string,recordId:string,limit:number,after?:string) {
         const seq=this.fs.meta.seq!,started=Date.now(),operationId=randomUUID();
         try{
-            let page:Awaited<ReturnType<typeof runHistoryPage>>|undefined;
-            if(seq.readTransaction)try{page=await seq.readTransaction(tx=>runHistoryPage(tx,this.runsPath,board,recordId,limit,after),this.runsPath);}
-            catch(error){if((error as {code?:string;message?:string}).code!=='ECAPABILITY'||!(error as Error).message.includes('seq.readTransaction'))throw error;}
-            page??=await seq.transaction!(tx=>runHistoryPage(tx,this.runsPath,board,recordId,limit,after));
+            const page=await readSeqSnapshot(seq,this.runsPath,tx=>runHistoryPage(tx,this.runsPath,board,recordId,limit,after));
             this.diagnostic({operationId,boardId:board,stage:'recurrence.history.page',result:'success',count:page.items.length,durationMs:Date.now()-started});return page;
         }catch(error){this.diagnostic({operationId,boardId:board,stage:'recurrence.history.page',result:'failure',code:safeCode(error,'RECURRENCE_HISTORY_FAILED'),durationMs:Date.now()-started});throw error;}
     }

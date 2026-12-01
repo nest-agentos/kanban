@@ -13,6 +13,8 @@ export interface KanbanState {
     schema: 1; board: KanbanBoard; sequence: number; events: KanbanEvent[]; escalations: string[];
 }
 export interface KanbanReadView {
+    /** Identifies the exact committed manifest, including changes without a board revision bump. */
+    generation?:string;
     /** Board metadata and summary indexes; no item/record bodies. */
     state: KanbanState;
     items: import('./contracts').KanbanItemSummary[];

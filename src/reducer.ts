@@ -28,7 +28,7 @@ import {planningCommand, applyPlanningCommand, attachReference} from './planning
 import {plan, setStage, validatePlan, terminal} from './planning';
 import {executable,workType} from './configuration';
 import {validateCandidates} from './identity';
-import {archiveExpired} from './archives';
+import {archiveDueAt,archiveExpired} from './archives';
 import {settleManualTask} from './manual-task-settlement';
 
 export function reduce(state: KanbanState, command: KanbanCommand, actor: KanbanActor,
@@ -166,14 +166,14 @@ function append(state: KanbanState, actor: KanbanActor, operationId: string, at:
         recipients: [...new Set(recipients ?? members.filter(p => p.subscribed).map(p => p.sessionId))], data });
 }
 function scan(state: KanbanState, actor: KanbanActor, operationId: string, now: number): void {
+    const prior=new Set(state.escalations);
     for (const item of state.board.items) {
         if(initializeTaskLaunch(state,item)) {state.board.revision++;append(state,actor,operationId,now,'task-launch-initialized',item.id,{code:'LEGACY_LAUNCH_INITIALIZED'});}
         if (terminal(item)) continue;
         for (const reason of escalationReasons(state.board, item, now)) {
-            const epoch = reason === 'transfer-timeout' ? item.transfer?.id : reason === 'backlog-review' ? item.updatedAt : item.owner?.token ?? item.readyAt;
-            const key = JSON.stringify([item.id, epoch, reason]);
-            if (state.escalations.includes(key)) continue;
-            state.escalations.push(key); state.board.revision++;
+            const key=escalationKey(item,reason);
+            if(prior.has(key))continue;
+            prior.add(key);state.escalations.push(key);state.board.revision++;
             append(state, actor, operationId, now, 'escalated', item.id, { reason }, state.board.policy.escalationSessionIds);
         }
         if (item.transfer && item.transfer.expiresAt <= now) { delete item.transfer; item.revision++; item.updatedAt = now; state.board.revision++; }
@@ -181,21 +181,52 @@ function scan(state: KanbanState, actor: KanbanActor, operationId: string, now: 
     const archived = archiveExpired(state, now);
     if (archived.length) {state.board.revision++; append(state, actor, operationId, now, 'items.archived', undefined, {reason: 'retention-policy'});}
 }
-export function escalationReasons(board: KanbanBoard, item: KanbanItem, now: number): string[] {
-    const p = board.policy, result: string[] = [];
-    if (item.status === 'backlog' && p.backlogReviewMs && now - item.updatedAt >= p.backlogReviewMs) result.push('backlog-review');
-    if (item.planning?.dueAt !== undefined && now >= item.planning.dueAt) result.push('due-date');
-    if (item.blocked && now - item.blocked.at >= p.progressTimeoutMs) result.push('blocked-age');
-    if (!item.blocked && item.status === 'open' && now - item.readyAt >= p.claimTimeoutMs) result.push('unclaimed');
-    if (item.status === 'review' && now - item.updatedAt >= p.progressTimeoutMs) result.push('review-timeout');
-    if (item.transfer && now >= item.transfer.expiresAt) result.push('transfer-timeout');
-    if (item.status !== 'claimed' || !item.owner) return result;
-    if (now >= item.owner.leaseUntil) result.push('lease-expired');
-    if (now - (item.progressAt ?? item.owner.claimedAt) >= p.progressTimeoutMs) result.push('no-progress');
-    if (now - item.owner.claimedAt >= Math.min(item.estimate?.durationMs ?? p.maxDurationMs, p.maxDurationMs)) result.push('execution-timeout');
-    if ((item.estimate?.complexity ?? 0) >= p.maxComplexity) result.push('complexity-threshold');
-    if (Math.max(item.workUnits, item.estimate?.workUnits ?? 0) >= p.maxWorkUnits) result.push('work-threshold');
-    if ((item.estimate?.durationMs ?? 0) >= p.maxDurationMs) result.push('duration-threshold');
+type Escalation=[reason:string,dueAt:number];
+
+function escalationKey(item:KanbanItem,reason:string):string {
+    const epoch=reason==='transfer-timeout'?item.transfer?.id:reason==='backlog-review'?item.updatedAt:item.owner?.token??item.readyAt;
+    return JSON.stringify([item.id,epoch,reason]);
+}
+
+export function escalationReasons(board:KanbanBoard,item:KanbanItem,now:number):string[] {
+    return escalationTimes(board,item).filter(([,dueAt])=>dueAt<=now).map(([reason])=>reason);
+}
+
+export function scheduledScanAt(state:KanbanState):number {
+    let dueAt=Infinity;
+    const prior=new Set(state.escalations),age=state.board.policy.archiveAfterMs;
+    for(const item of state.board.items){
+        if(!item.launch)return 0;
+        if(age!==undefined)dueAt=Math.min(dueAt,archiveDueAt(item,age));
+        if(terminal(item))continue;
+        if(item.transfer)dueAt=Math.min(dueAt,item.transfer.expiresAt);
+        for(const [reason,at] of escalationTimes(state.board,item))
+            if(!prior.has(escalationKey(item,reason)))dueAt=Math.min(dueAt,at);
+    }
+    return dueAt;
+}
+
+function escalationTimes(board:KanbanBoard,item:KanbanItem):Escalation[] {
+    const p=board.policy,result:Escalation[]=[];
+    if(item.status==='backlog'&&p.backlogReviewMs)result.push(['backlog-review',item.updatedAt+p.backlogReviewMs]);
+    if(item.planning?.dueAt!==undefined)result.push(['due-date',item.planning.dueAt]);
+    if(item.blocked)result.push(['blocked-age',item.blocked.at+p.progressTimeoutMs]);
+    if(!item.blocked&&item.status==='open')result.push(['unclaimed',item.readyAt+p.claimTimeoutMs]);
+    if(item.status==='review')result.push(['review-timeout',item.updatedAt+p.progressTimeoutMs]);
+    if(item.transfer)result.push(['transfer-timeout',item.transfer.expiresAt]);
+    if(item.status==='claimed'&&item.owner)result.push(...claimEscalations(item,item.owner,p));
+    return result;
+}
+
+function claimEscalations(item:KanbanItem,owner:NonNullable<KanbanItem['owner']>,policy:KanbanBoard['policy']):Escalation[] {
+    const result:Escalation[]=[
+        ['lease-expired',owner.leaseUntil],
+        ['no-progress',(item.progressAt??owner.claimedAt)+policy.progressTimeoutMs],
+        ['execution-timeout',owner.claimedAt+Math.min(item.estimate?.durationMs??policy.maxDurationMs,policy.maxDurationMs)],
+    ];
+    if((item.estimate?.complexity??0)>=policy.maxComplexity)result.push(['complexity-threshold',0]);
+    if(Math.max(item.workUnits,item.estimate?.workUnits??0)>=policy.maxWorkUnits)result.push(['work-threshold',0]);
+    if((item.estimate?.durationMs??0)>=policy.maxDurationMs)result.push(['duration-threshold',0]);
     return result;
 }
 

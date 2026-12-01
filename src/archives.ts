@@ -26,7 +26,12 @@ export function restoreItem(state: KanbanState, id: string, now: number): void {
 export function archiveExpired(state: KanbanState, now: number): string[] {
     const age = state.board.policy.archiveAfterMs;
     if (age === undefined) return [];
-    const ids = state.board.items.filter(i => !i.restartPending && terminal(i) && now - Math.max(i.closedAt ?? i.updatedAt, i.restoredAt ?? 0) >= age).slice(0, 50).map(i => i.id);
+    const ids = state.board.items.filter(i => archiveDueAt(i,age)<=now).slice(0, 50).map(i => i.id);
     if (ids.length) archiveItems(state, ids, 'retention-policy', now);
     return ids;
+}
+
+
+export function archiveDueAt(item:KanbanArchivedItem['item'],age:number):number {
+    return !item.restartPending&&terminal(item)?Math.max(item.closedAt??item.updatedAt,item.restoredAt??0)+age:Infinity;
 }
