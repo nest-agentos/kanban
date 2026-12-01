@@ -8,11 +8,12 @@ export interface AutomaticDeliveryState {
     target?:string;waitingForTarget?:boolean;targetActions?:string[];
     handoff?:{boardId:string;itemId:string;at:number};
     code?:string;cleanupPrecondition?:boolean;resolvedBy?:string;revisionEpoch?:string;
+    reanalysisFailures?:string[]; reanalysisNoticeSent?:true;
     requests:Record<string,KanbanItemOperationRequest>;
     /** Legacy storage and compatibility reports; new checkpoints never write these fields. */
     done?:boolean;waitingForUser?:boolean;
 }
-export interface AutomaticDeliveryPolicy {steps:string[];targetActions?:string[];finalizeAction:string;handoffAction:string;refreshAction:string;refreshableActions:string[];refreshCodes:string[];unstartedCodes:string[]}
+export interface AutomaticDeliveryPolicy {steps:string[];targetActions?:string[];finalizeAction:string;handoffAction:string;refreshAction:string;refreshableActions:string[];refreshCodes:string[];unstartedCodes:string[];reanalysisFailureLimit?:number}
 export interface AutomaticDeliveryOptions {policy:AutomaticDeliveryPolicy;scopeId?:string;service:KanbanService;journal:KanbanAutomationJournal;active():boolean;
     releasableTarget?(scope:import('./automatic-delivery-target').DeliveryScope,state:AutomaticDeliveryState):Promise<boolean>;
     handoff?(board:KanbanBoard,item:KanbanItem):Promise<{boardId:string;itemId:string}|undefined>;

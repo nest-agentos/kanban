@@ -55,6 +55,27 @@ it('adopts a verified manual rebuild after a failure without replaying the faile
  expect(f.run.mock.calls.map(call=>call[1].action)).toEqual(['build','deploy']);
 });
 
+it('stops after five settled reanalysis failures and reports once across scans',async()=>{
+ const f=await fixture(),failed='INVALID_REVIEW';
+ const key='automatic-delivery:'+JSON.stringify(['b','task']);
+ f.options.plan=async()=>({steps:['analyze','cleanup']});
+ f.options.policy.refreshCodes.push(failed);
+ f.options.policy.reanalysisFailureLimit=5;
+ f.options.reanalysis=async(_board,_item,previous)=>previous?{revision:previous}:undefined;
+ f.options.run=vi.fn(async(_board,request)=>{
+   const {operationId:id,action}=request;
+   f.jobs.set(action,{id:action,runId:id,state:'failed',enabled:true,code:failed});
+   await f.journal.update('review-operation:'+id,()=>({id,action,phase:'settled',state:'failed',code:failed,boardId:'b',itemId:'task'}));
+ });
+ for(let scan=0;scan<20;scan++)await automaticDelivery(f.options).scan();
+ const runs=f.options.run.mock.calls.map(([,request])=>request.operationId);
+ expect(new Set(runs).size).toBe(5);
+ expect(runs).toHaveLength(5);
+ expect(await f.journal.get(key)).toMatchObject({code:'AUTOMATIC_REANALYSIS_LIMIT',reanalysisFailures:runs,reanalysisNoticeSent:true});
+ expect(f.options.report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({code:'AUTOMATIC_REANALYSIS_LIMIT'}));
+ expect(f.options.cleanup).not.toHaveBeenCalled();
+});
+
 it('serializes finalization for the same target while leaving development independent',async()=>{
  const f=await fixture(),second={...f.item,id:'second'};f.board.items.push(second);f.options.target=()=> 'project';
  f.options.service.workflow=async()=>({dispatches:{a:{id:'a',itemId:'task',attempt:1,outcome:'succeeded'},b:{id:'b',itemId:'second',attempt:1,outcome:'succeeded'}}});

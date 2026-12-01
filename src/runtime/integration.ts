@@ -45,7 +45,7 @@ export type {SavedRecordConversation,RecordConversationPort,KanbanRecordConversa
 export {createTaskRestart} from './task-restart';
 export {validateCoordinationResult,compileCoordinationProposal,itemWithinRoots,itemsWithinRoots,type CoordinationResult,type CoordinationProposalPolicy} from './coordination-rules';
 export {collaborationCommitted,commitCollaboration,resumeCollaborationRepairs,type RepairResumption,type CollaborationCommit} from './collaboration-commit';
-export {reserveJournalResource,releaseJournalResource} from './resource-reservation';
+export {reserveJournalResource,releaseJournalResource,claimQueuedJournalResource,releaseQueuedJournalResource} from './resource-reservation';
 export {confirmRecordExecution,advanceRecordCancellation} from './record-confirmation';
 export {findRetainedExecution,validateDecisionSource,taskRecoveryEligibility,activeRecoveryIssueIds,type KanbanRecoveryEvidence} from './task-recovery-policy';
 
@@ -57,6 +57,7 @@ export {parseSessionLearnings,learningText} from './session-learnings-input';
 export {registeredTaskResult,registerTaskResultRecovery,resumeTaskResultRecovery,type TaskResultRecovery,type TaskResultRecoveryPorts} from './task-result-recovery';
 
 export {automaticDelivery,automaticDeliveryStatus,automaticDeliveryStatuses,settleWorkspaceFinalization} from './automatic-delivery';
+export {reanalysisLimitCode} from './automatic-reanalysis';
 export {deliveryKey,deliverySteps,deliveryComplete,deliveryNeedsAuthority,deliveryStatus} from './automatic-delivery-state';
 export {claimDeliveryTarget,releaseDeliveryTarget,type DeliveryScope} from './automatic-delivery-target';
 export type {AutomaticDeliveryOptions,AutomaticDeliveryState,AutomaticDeliveryPolicy} from './automatic-delivery-types';
@@ -67,7 +68,7 @@ export {cancellationKey,pendingCancellation,blocksOperation,cancellationSupporte
 
 export {requireOperationAuthority,type OperationOrigin,type OperationAuthorityPorts,type OperationAuthorityContext} from './item-operation-authority';
 
-export {invalidateReviewAnalysis,revalidateMergeAdmission,prepareAutomaticReanalysis,settleRejectedMerge,type AnalysisReviewJob,type ReviewAnalysisPorts,type ReviewAnalysisPolicy} from './item-operation-analysis';
+export {invalidateReviewAnalysis,reviewSnapshotChange,revalidateMergeAdmission,prepareAutomaticReanalysis,settleRejectedMerge,type AnalysisReviewJob,type ReviewAnalysisPorts,type ReviewAnalysisPolicy} from './item-operation-analysis';
 
 export {createOperationPluginRegistry,type KanbanOperationPlugin,type KanbanOperationProvider,type KanbanOperationPluginContext} from './operation-plugins';
 

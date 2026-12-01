@@ -1,6 +1,6 @@
 import {deliveryKey as key,deliverySteps as actions,deliveryComplete as settledDelivery,deliveryNeedsTarget,deliveryNeedsAuthority,deliveryStatus,reportDelivery} from './automatic-delivery-state';
 import type {AutomaticDeliveryState as State,AutomaticDeliveryOptions as Options} from './automatic-delivery-types';
-import {refreshAutomaticAnalysis,recordAutomaticFailure} from './automatic-reanalysis';
+import {refreshAutomaticAnalysis,recordAutomaticFailure,reanalysisLimitCode,reportReanalysisStop} from './automatic-reanalysis';
 import {selectDeliverySteps} from './delivery-policy';
 import type {KanbanWorkResource} from '../contracts';
 import {claimDeliveryTarget,releaseDeliveryTarget,releaseBlockedDeliveryTarget} from './automatic-delivery-target';
@@ -71,10 +71,15 @@ async function scanItem(options:Options,board:KanbanBoard,item:KanbanItem,workfl
     if(state.handoff)return;
     const owner=await options.handoff?.(board,item);
     if(owner){await handoffDelivery(options,state,owner);return;}
-    if(settledDelivery(state)){if(settledDelivery(state))await releaseDeliveryTarget(options,state);return;}
+    if(settledDelivery(state)){await releaseDeliveryTarget(options,state);return;}
     if(state.code==='OPERATION_CANCELLED'&&(await options.view(state.boardId,state.itemId)).halted){await releaseDeliveryTarget(options,state);return;}
     try {
         state=await refreshAutomaticAnalysis(options,state,actions(state))??state;
+        if(state.code===reanalysisLimitCode){
+            await releaseBlockedDeliveryTarget(options,state);
+            await reportReanalysisStop(options,state);
+            return;
+        }
         if(state.code&&!(actions(state)[state.step]===options.policy.finalizeAction&&state.cleanupPrecondition)){
             state=await resumeConfirmedOperation(options,state);if(state.code){await releaseBlockedDeliveryTarget(options,state);return;}}
         if(!deliveryNeedsTarget(state))await releaseDeliveryTarget(options,state);
