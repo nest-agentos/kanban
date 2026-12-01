@@ -22,20 +22,20 @@ export async function settleWorkspaceFinalization(options:{service:KanbanService
 }
 /** Frozen identities survive restart; unknown effects are observed rather than retried. */
 export function automaticDelivery(options:Options) {
-    return {ready:async(boardId:string,item:KanbanItem)=>{
-        if(!options.automatic||!await options.automatic(await options.service.read(boardId),item))return true;
+    return {ready:async(boardId:string,item:KanbanItem,snapshot?:KanbanBoard)=>{
+        if(!options.automatic||!await options.automatic(snapshot??await options.service.read(boardId),item))return true;
         return settledDelivery(await options.journal.get<State>(key(boardId,item.id,options.scopeId)));
     },scanScope:async(boardId:string,itemId:string)=>{
         if(!options.automatic)return;
-        const board=await options.service.read(boardId);if(!await options.automatic(board,(await options.service.item(boardId,itemId)).item))return;
-        const item=board.items.find(row=>row.id===itemId);
+        const board=await options.service.read(boardId),item=board.items.find(row=>row.id===itemId);
         if(!board.automation?.enabled||board.executionControl?.paused||board.lifecycle||!item||item.deletedAt||item.control?.action==='cancel')return;
+        if(!await options.automatic(board,item))return;
         if(options.scopeId&&item.status!=='cancelled')await scanItem(options,board,item,await options.service.workflow(boardId));
     },scan:async()=>{
         if(!options.automatic)return;
         for(const entry of await options.service.catalog()) {
             if(!options.active())return;
-            await scanBoard(options,await options.service.read(entry.id));
+            if(entry.automation?.enabled!==false&&!entry.executionControl?.paused&&!entry.lifecycle)await scanBoard(options,await options.service.read(entry.id));
         }
     }};
 }
