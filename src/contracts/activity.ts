@@ -72,6 +72,7 @@ export interface KanbanClient extends KanbanService {
     decisionSnapshot?(boardId:string,query?:import('./decision-page').KanbanDecisionQuery):Promise<import('./decision-page').KanbanDecisionSnapshot>;
     batchVerification?(boardId:string,before?:string,batchId?:string):Promise<import('./batch-verification').KanbanBatchVerificationPage>;
     runBatchVerification?(boardId:string,operationId:string):Promise<void>;
+    waiveBatchVerification?(boardId:string,request:import('./batch-verification').KanbanVerificationWaiverRequest):Promise<void>;
     configureBatchVerification?(boardId:string,operationId:string,automaticRepair:boolean):Promise<void>;
     recordConversations?(boardId:string):Promise<import('./record-conversation').KanbanRecordConversation[]>;
     recordDelivery?(boardId:string,itemId:string):Promise<import('./verification').KanbanRecordDelivery|undefined>;
