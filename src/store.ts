@@ -84,6 +84,8 @@ export class SeqKanbanStore implements KanbanStore {
 
     private async backfillDecisionIndex(id:string):Promise<void>{
         const seq=this.fs.meta.seq!,headKey=key(id),metaKey=decisionIndexMetaKey(id),viewKey=boardViewKey(id);
+        const ready=await seq.getEntries(this.path,[headKey,metaKey]);
+        if(!ready[headKey]||indexMeta(ready[metaKey])?.generation===requireHead(ready[headKey]).generation)return;
         const snapshot=await readSeqSnapshot(seq,this.path,async tx=>{
             const initial=await tx.getEntries(this.path,[headKey,metaKey]),marker=initial[headKey];
             if(!marker||indexMeta(initial[metaKey])?.generation===requireHead(marker).generation)return;
