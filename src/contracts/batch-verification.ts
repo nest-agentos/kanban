@@ -3,9 +3,20 @@ export type KanbanBatchVerificationState = 'waiting-deployment' | 'waiting-verif
 
 export interface KanbanVerificationWaiverRequest {
     operationId: string; batchId: string; entryId: string; reason: string;
+    /** Optional case IDs to waive individually; omit to waive all remaining unresolved cases on the entry. */
+    caseIds?: string[];
 }
 export interface KanbanVerificationWaiver extends KanbanVerificationWaiverRequest {
     actor: import('./configuration').KanbanPrincipal; at: number;
+}
+
+export interface KanbanVerificationCaseResult {
+    id: string;
+    kind?: 'baseline' | 'check' | 'manual';
+    outcome: 'passed' | 'failed' | 'retry' | 'manual' | 'missing';
+    code?: string;
+    evidence?: string;
+    waiver?: KanbanVerificationWaiver;
 }
 
 export interface KanbanBatchVerificationEntry {
@@ -20,11 +31,20 @@ export interface KanbanBatchVerificationEntry {
 export type KanbanVerificationStatus = Pick<KanbanBatchVerificationEntry,
     'boardId' | 'projectId' | 'batchId' | 'state' | 'code' | 'waiver'>;
 
+export interface KanbanVerificationBatchItem {
+    id: string; title: string;
+    outcome?: 'passed' | 'failed' | 'retry' | 'manual';
+    code?: string; evidence?: string; waiver?: KanbanVerificationWaiver;
+    cases?: KanbanVerificationCaseResult[];
+    boardId?: string; recordId?: string; taskBoardId?: string; itemId?: string;
+    sessionResource?: string;
+}
+
 export interface KanbanVerificationBatch {
     id: string; serviceId: string; version: string; sourceCommit: string;
     projectId?: string;
     createdAt: number; completedAt?: number; code?: string;
-    items: Array<{id: string; title: string; outcome?: 'passed' | 'failed' | 'retry' | 'manual'; code?: string; evidence?: string; waiver?: KanbanVerificationWaiver}>;
+    items: KanbanVerificationBatchItem[];
 }
 
 export interface KanbanProjectVerificationTask {
