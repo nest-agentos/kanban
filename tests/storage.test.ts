@@ -239,3 +239,43 @@ it('normalizes conflicting legacy management identity consistently without write
  expect((await store.entity('b','item','one'))!.value).toMatchObject({taskType:'coordination'});
  expect(await fs.meta.seq!.getEntry(path,'board/b')).toBe(before);
 });
+
+it('pages integer-indexed decisions by visibility and status without reading the board manifest',async()=>{
+    const {store}=await fixture(),state=initial();
+    state.records=Array.from({length:9},(_,n)=>({id:`decision-${n}`,kind:'decision',title:'Title',content:'Body',
+        status:n%2?'draft':'confirmed',itemIds:[],sources:[],author:{kind:'human',id:'owner'},origin:'manual',
+        revision:1,createdAt:Math.floor(n/2),updatedAt:n,...(n>=6?{archivedAt:10}:{}),...(n===8?{deletedAt:20}:{})}));
+    await store.update('b','seed','seed',()=>state);
+    const service=createKanbanModule({store,actor:{kind:'human',id:'owner'},authorize:async()=>{},log(){}});
+    const view=vi.spyOn(store,'view'),query={kind:'decision',status:'confirmed',limit:2} as const;
+    const first=await service.records('b',query);
+    expect(first.total).toBe(3);
+    expect(first.items.map(row=>row.id)).toEqual(['decision-4','decision-2']);
+    const next=await service.records('b',{...query,cursor:first.nextCursor});
+    expect(next.items.map(row=>row.id)).toEqual(['decision-0']);
+    expect(next.nextCursor).toBeUndefined();
+    const archived=await service.archiveDecisionPage!('b',{ascending:true,limit:1,recurring:false});
+    expect(archived?.total).toBe(2);
+    expect(archived?.items.map(row=>row.id)).toEqual(['decision-6']);
+    expect(view).not.toHaveBeenCalled();
+    await store.update('b','edit','edit',current=>{current!.board.revision++;return current!;});
+    await expect(service.records('b',{...query,cursor:first.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
+});
+
+it('commits a receipt-only message once without rewriting the board view',async()=>{
+    const {store,fs}=await fixture();
+    const service=createKanbanModule({store,actor:{kind:'human',id:'owner'},authorize:async()=>{},log(){},scopedMessages:true,now:()=>1000});
+    await service.create({id:'b',title:'Board',scope:{kind:'system'},members:[{kind:'human',id:'owner',roles:['coordinator','worker'],responsibility:'Manage'}]});
+    const board=await service.execute('b',{operationId:'create-task',expectedRevision:1,command:{type:'create-item',
+        item:{id:'task',title:'Title',responsibility:'Work',acceptance:'Review'}}});
+    const raw=await fs.meta.seq!.getEntry(path,'board-view/b'),read=vi.spyOn(store,'read'),update=vi.spyOn(store,'update');
+    const request={operationId:'message',expectedRevision:board.revision,command:{type:'message',itemId:'task',message:'Update',recipientSessionIds:[]}} as const;
+    const command={...request,command:{...request.command,recipientSessionIds:[]}};
+    await service.executeReceipt!('b',command);
+    await service.executeReceipt!('b',command);
+    await expect(service.executeReceipt!('b',{...command,operationId:'stale'})).rejects.toMatchObject({code:'REVISION_CONFLICT'});
+    expect(read).not.toHaveBeenCalled();expect(update).not.toHaveBeenCalled();
+    expect(await fs.meta.seq!.getEntry(path,'board-view/b')).toBe(raw);
+    expect((await service.events('b')).filter(event=>event.kind==='message')).toMatchObject([{itemId:'task',data:{message:'Update'},recipients:[]}]);
+    expect((await service.read('b')).revision).toBe(board.revision+1);
+});

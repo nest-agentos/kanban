@@ -81,6 +81,10 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
         }return records.controlRecord(board,request);},
         ...(automation?{automationCatalog:automation.automationCatalog,analysisStatus:automation.analysisStatus}:{}),
         records:async(board,query)=>projectRecords(board,await workLog.records(service,board,query)),
+        ...(service.archiveDecisionPage&&{archiveDecisionPage:async(board:string,query:Parameters<NonNullable<typeof service.archiveDecisionPage>>[1])=>{
+            const page=await service.archiveDecisionPage!(board,query);
+            return page?projectRecords(board,page):undefined;
+        }}),
         ...(service.decisionRecords&&{decisionRecords:async(board:string,query:import('../contracts').KanbanRecordQuery)=>{
             const snapshot=await service.decisionRecords!(board,query);
             const items:typeof snapshot.items=[];

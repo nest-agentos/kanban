@@ -142,6 +142,7 @@ export interface KanbanService {
 
     resolve(reference: string): Promise<import('./references').KanbanReferenceTarget>;
     suggest(boardId: string, query: import('./suggestions').KanbanSuggestionQuery): Promise<import('./suggestions').KanbanSuggestionPage>;
+    archiveDecisionPage?(boardId:string,query:{limit:number;ascending:boolean;recurring:boolean;cursor?:string}):Promise<KanbanRecordPage|undefined>;
     decisionRecords?(boardId:string,query:KanbanRecordQuery):Promise<KanbanRecordPage>;
     records(boardId: string, query?: KanbanRecordQuery): Promise<KanbanRecordPage>;
     record(boardId: string, recordId: string): Promise<KanbanProjectRecord>;
@@ -151,6 +152,7 @@ export interface KanbanService {
     read(boardId: string): Promise<KanbanBoard>;
     list(): Promise<KanbanBoard[]>;
     catalog(boardId?:string): Promise<KanbanBoardSummary[]>;
+    executeReceipt?(boardId:string,request:KanbanRequest):Promise<void>;
     execute(boardId: string, request: KanbanRequest): Promise<KanbanBoard>;
     events(boardId: string, afterSequence?: number | 'latest', limit?: number): Promise<KanbanEvent[]>;
     related(sessionId: string): Promise<KanbanBoard[]>;

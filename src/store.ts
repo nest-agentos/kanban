@@ -1,3 +1,7 @@
+import {scheduledScanAt,scopedMessage} from './reducer';
+import {recordSummary} from './project-records';
+import type {SeqRowPage,SeqRowSchema} from '@nestos/vfs-core/seq';
+import {countKey,decisionIndexQuery,decisionIndexMetaKey,decisionIndexPrefix,decisionIndexRows,decisionIndexSchema,decodeDecisionIndexRow,type DecisionIndexQuery,type DecisionIndexMeta} from './decision-index';
 import {basisKey,scopedTaskWorkflow,taskBasisChanges,taskBasisRows} from './task-basis';
 import {formatKey,formatVersion,migrationIds,prepareBoardMigration} from './storage-migration';
 import {readSeqSnapshot} from './seq-read';
@@ -8,13 +12,14 @@ import {requireValue} from './rules';
 import {boardSnapshot,boardViewKey,encodeBoardHead,hydrateEntity,pointItem,pointRecord,requireHead,rowKey,splitBoard} from './storage-codec';
 import type { KanbanEvent, KanbanArchivedItem } from './contracts';
 import { FSError, type IFileSystem } from '@nestos/vfs-core';
-import { KanbanError, type KanbanState, type KanbanStore } from './ports';
+import { KanbanError, type KanbanState, type KanbanStore, type KanbanMessageWrite } from './ports';
 import {indexedView, archiveKey, boardKey as key, rowKeys, hydrate, encodeBoard, rowChanges, encodeRow, decodeRow, receiptDigest, verifyReceipt, type StoredBoard, type KanbanBodyStore} from './storage-codec';
 
 /** One user-scoped journal, with atomic board/index/receipt commits. */
 type MigrationLog=(event:{operationId:string;stage:string;result:'success'|'failure';durationMs:number;count?:number;code?:string})=>void;
 export class SeqKanbanStore implements KanbanStore {
     private readonly bodies: KanbanBodyStore;
+    private decisionIndex=false;
     private constructor(private readonly fs: IFileSystem, private readonly path: string, bodies?: KanbanBodyStore) {
         this.bodies = bodies ?? {read: async hash => {
             const body = await fs.meta.assets.getAsset(path, `${hash}.json`);
@@ -28,6 +33,7 @@ export class SeqKanbanStore implements KanbanStore {
         catch (error) { if (!(error instanceof FSError) || error.code !== 'EEXIST') throw error; }
         const store=new SeqKanbanStore(fs,`${directory}/boards.seq`,bodies);
         await store.migrate(log);
+        await store.openDecisionIndex();
         return store;
     }
     private async migrate(log?:MigrationLog):Promise<void> {
@@ -59,6 +65,62 @@ export class SeqKanbanStore implements KanbanStore {
             requireValue(current===before,'REVISION_CONFLICT');
             for(const change of [...converted.rows,...converted.publication])
                 if(change.action==='set')await tx.setEntry(this.path,change.key,change.value);
+        });
+    }
+    private async openDecisionIndex():Promise<void>{
+        const seq=this.fs.meta.seq!;
+        if(!seq.ioctl)return;
+        try{
+            const schema=await seq.ioctl(this.path,'seq.rows.describe.v1') as SeqRowSchema|null;
+            if(schema===null)await seq.ioctl(this.path,'seq.rows.define.v1',{schema:decisionIndexSchema,expectedVersion:null});
+            else if(schema.keyPrefix!==decisionIndexSchema.keyPrefix||schema.version!==decisionIndexSchema.version)return;
+        }catch(error){
+            if(error instanceof FSError&&error.code==='ECAPABILITY')return;
+            throw error;
+        }
+        this.decisionIndex=true;
+        for(const id of await this.ids())await this.backfillDecisionIndex(id);
+    }
+
+    private async backfillDecisionIndex(id:string):Promise<void>{
+        const seq=this.fs.meta.seq!,headKey=key(id),metaKey=decisionIndexMetaKey(id),viewKey=boardViewKey(id);
+        const snapshot=await readSeqSnapshot(seq,this.path,async tx=>{
+            const initial=await tx.getEntries(this.path,[headKey,metaKey]),marker=initial[headKey];
+            if(!marker||indexMeta(initial[metaKey])?.generation===requireHead(marker).generation)return;
+            const raw=await tx.getEntry(this.path,viewKey),stale:string[]=[];
+            if(initial[metaKey])await tx.walkEntries(this.path,row=>{stale.push(row.key);return true;},
+                {keyPrefix:decisionIndexPrefix(id)});
+            return {marker,raw,stale};
+        });
+        if(!snapshot)return;
+        const view=indexedView(boardSnapshot(snapshot.marker,snapshot.raw))!;
+        const rows=indexWrites(id,view.generation!,[],view.records),keys=new Set(rows.map(row=>row.key));
+        for(const field of snapshot.stale)if(!keys.has(field))rows.push({key:field,value:null});
+        await seq.transaction!(async tx=>{
+            const current=await tx.getEntries(this.path,[headKey,metaKey]),marker=current[headKey];
+            requireValue(marker&&requireHead(marker).generation===view.generation,'REVISION_CONFLICT');
+            if(indexMeta(current[metaKey])?.generation!==view.generation)await writeRows(tx,this.path,rows);
+        });
+    }
+
+    async indexedDecisionPage(id:string,request:DecisionIndexQuery){
+        if(!this.decisionIndex)return;
+        return readSeqSnapshot(this.fs.meta.seq!,this.path,async tx=>{
+            if(!tx.ioctl)return;
+            const metaKey=decisionIndexMetaKey(id),rows=await tx.getEntries(this.path,[key(id),metaKey]);
+            if(!rows[key(id)])return;
+            const head=requireHead(rows[key(id)]),meta=indexMeta(rows[metaKey]);
+            if(meta?.generation!==head.generation)return;
+            const query=decisionIndexQuery(id,head.generation,head.board.revision,request);
+            const page=await tx.ioctl(this.path,'seq.rows.query.v1',query.sql) as SeqRowPage;
+            const keys=page.rows.map(row=>row.key),summaries=await tx.getEntries(this.path,keys);
+            const items=keys.map(field=>{
+                requireValue(summaries[field],'INVALID_STORAGE');
+                return decodeDecisionIndexRow(summaries[field]);
+            });
+            const total=meta.counts[countKey(request)]??0;
+            return {board:head.board,generation:head.generation,page:{revision:head.board.revision,items,total,
+                ...(page.next?{nextCursor:query.next(page.next)}:{})}};
         });
     }
     async boardId(number: number): Promise<string | null> {return this.fs.meta.seq!.getEntry(this.path, boardNumberKey(number));}
@@ -130,6 +192,42 @@ export class SeqKanbanStore implements KanbanStore {
         const view=boardViewKey(boardId),rows=await this.fs.meta.seq!.getEntries(this.path,[manifest,view,selected]);
         return hydrateEntity(boardSnapshot(rows[manifest]??null,rows[view]??null),rows[selected]??null,kind,id,this.bodies);
     }
+    async appendMessage(input:KanbanMessageWrite):Promise<number|undefined> {
+        const {boardId,request,fingerprint,actor,now}=input,headKey=key(boardId),seq=this.fs.meta.seq!;
+        const receiptKey=`receipt/${encodeURIComponent(boardId)}/${encodeURIComponent(request.operationId)}`;
+        const itemId=request.command.itemId,itemKey=itemId?rowKey('item',boardId,itemId):undefined;
+        const rows=await seq.getEntries(this.path,[headKey,receiptKey,...(itemKey?[itemKey]:[])]);
+        const marker=rows[headKey];
+        if(!marker)return;
+        const head=requireHead(marker);
+        if(head.messageIdleUntil===undefined||head.messageIdleUntil!==null&&head.messageIdleUntil<=now)return;
+        const item=itemKey&&rows[itemKey]?await decodeRow<import('./contracts').KanbanItem>(rows[itemKey],this.bodies):undefined;
+        if(item)requireValue(item.id===itemId,'INVALID_STORAGE');
+        const state:KanbanState={schema:1,board:{...head.board,items:item?[restoreTaskIdentity(item)]:[]},sequence:head.sequence,events:[],escalations:[]};
+        await input.prepare(state);
+        if(rows[receiptKey]){verifyReceipt(rows[receiptKey],fingerprint);return head.board.revision;}
+        requireValue(head.board.revision===request.expectedRevision,'REVISION_CONFLICT');
+        const event=scopedMessage(state,request.command,actor,request.operationId,now);
+        return this.commitMessage(head,marker,receiptKey,fingerprint,event);
+    }
+
+    private async commitMessage(head:import('./storage-codec').BoardHead,marker:string,receiptKey:string,fingerprint:string,event:KanbanEvent):Promise<number>{
+        const headKey=key(head.board.id),eventKey=`event/${encodeURIComponent(head.board.id)}/${String(event.sequence).padStart(16,'0')}`;
+        const next={...head,board:{...head.board,revision:head.board.revision+1},sequence:event.sequence};
+        const seq=this.fs.meta.seq!;
+        return seq.transaction!(async tx=>{
+            const receipt=await tx.getEntry(this.path,receiptKey),current=await tx.getEntry(this.path,headKey);
+            if(receipt){
+                verifyReceipt(receipt,fingerprint);requireValue(current,'CORRUPT_RECEIPT');
+                return requireHead(current).board.revision;
+            }
+            requireValue(current===marker,'REVISION_CONFLICT');
+            await writeRows(tx,this.path,[{key:headKey,value:JSON.stringify(next)},
+                {key:eventKey,value:JSON.stringify(event)},{key:receiptKey,value:receiptDigest(fingerprint)}]);
+            return next.board.revision;
+        });
+    }
+
     async read(id: string): Promise<KanbanState | null> {return hydrate(await this.load(id), this.bodies);}
     updatePrepared(id:string,operationId:string,fingerprint:string,prepare:(state:KanbanState|null)=>Promise<void>,
         change:(state:KanbanState|null)=>KanbanState):Promise<KanbanState> {
@@ -156,14 +254,16 @@ export class SeqKanbanStore implements KanbanStore {
         // No asset I/O runs under the SeqFile transaction: it may use the same backend.
         const encoded = await encodeBoard(next, this.bodies, before.rows);
         const taskRows=taskBasisChanges(basis,taskBasisRows(next)).map(row=>({key:row.key,value:row.action==='set'?row.value:null}));
+        const indexes=this.decisionIndex?indexWrites(id,encoded.generation!,before.manifest?.recordIndex??[],(next.records??[]).map(recordSummary)):[];
+        const deadline=messageDeadline(next);
         const committed = await this.fs.meta.seq!.transaction!(async tx => {
             const latestReceipt = await tx.getEntry(this.path, receiptKey);
             if (latestReceipt) {verifyReceipt(latestReceipt, fingerprint); return null;}
             if (await tx.getEntry(this.path, key(id)) !== (before.marker??before.raw)) throw new KanbanError('REVISION_CONFLICT');
             await commitBoardNumber(tx,this.path,id,before,next);
             const eventRows = events.map(event => ({key: `event/${encodeURIComponent(id)}/${String(event.sequence).padStart(16, '0')}`, value: JSON.stringify(event)}));
-            await writeRows(tx, this.path, [...eventRows, ...rowChanges(before, encoded),...taskRows,...archives,
-                {key:key(id),value:encodeBoardHead(next,encoded.generation!)},{key:boardViewKey(id),value:encoded.raw!}, {key: receiptKey, value: receiptDigest(fingerprint)}]);
+            await writeRows(tx, this.path, [...eventRows, ...rowChanges(before, encoded),...taskRows,...archives,...indexes,
+                {key:key(id),value:encodeBoardHead(next,encoded.generation!,deadline)},{key:boardViewKey(id),value:encoded.raw!}, {key: receiptKey, value: receiptDigest(fingerprint)}]);
             const ids: string[] = JSON.parse(await tx.getEntry(this.path, 'index') ?? '[]');
             if (!ids.includes(id)) await tx.setEntry(this.path, 'index', JSON.stringify([...ids, id]));
             return next;
@@ -172,6 +272,22 @@ export class SeqKanbanStore implements KanbanStore {
         const replay = await this.read(id); if (!replay) throw new KanbanError('CORRUPT_RECEIPT'); return replay;
     }
 }
+function messageDeadline(state:KanbanState):number|null|undefined {
+    if(state.workflow||!state.board.policy)return;
+    const next=scheduledScanAt(state);
+    return Number.isFinite(next)?next:null;
+}
+
+function indexMeta(raw:string|undefined):DecisionIndexMeta|undefined {
+    return raw?JSON.parse(raw) as DecisionIndexMeta:undefined;
+}
+
+function indexWrites(id:string,generation:string,previous:import('./contracts').KanbanRecordSummary[],next:import('./contracts').KanbanRecordSummary[]){
+    const before=decisionIndexRows(id,previous),after=decisionIndexRows(id,next);
+    return [...rowChanges({raw:null,rows:before.rows},{raw:null,rows:after.rows}),
+        {key:decisionIndexMetaKey(id),value:JSON.stringify({generation,counts:after.counts} satisfies DecisionIndexMeta)}];
+}
+
 async function writeRows(tx: import('@nestos/vfs-core').ISeqFileTransaction, path: string, rows: Array<{key: string; value: string | null}>): Promise<void> {
     for (const row of rows) {
         if (row.value === null) await tx.deleteEntry(path, row.key);

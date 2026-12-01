@@ -23,6 +23,10 @@ export interface KanbanReadView {
 export interface KanbanStore {
     /** Validate a new recurring run using the same transaction as its journal commit. */
     assertRecurrenceAdmission?(tx:import('@nestos/vfs-core').ISeqFileTransaction,boardId:string,recordId:string,revision:number):Promise<void>;
+    indexedDecisionPage?(boardId:string,request:import('./decision-index').DecisionIndexQuery):Promise<{
+        board:KanbanBoard;generation:string;page:import('./contracts').KanbanRecordPage
+    }|undefined>;
+    appendMessage?(input:KanbanMessageWrite):Promise<number|undefined>;
     heads?(ids:string[]):Promise<KanbanBoard[]>;
     head?(boardId:string):Promise<{board:KanbanBoard;sequence:number;generation?:string}|null>;
     pointRecord?(boardId:string,id:string,authorize:(board:KanbanBoard)=>Promise<void>):Promise<import('./contracts').KanbanProjectRecord>;
@@ -39,6 +43,10 @@ export interface KanbanStore {
         prepare:(state:KanbanState|null)=>Promise<void>,change:(state:KanbanState|null)=>KanbanState):Promise<KanbanState>;
     update(id: string, operationId: string, fingerprint: string,
         change: (state: KanbanState | null) => KanbanState): Promise<KanbanState>;
+}
+export interface KanbanMessageWrite {
+    boardId:string;request:import('./contracts').KanbanRequest & {command:Extract<KanbanCommand,{type:'message'}>};
+    fingerprint:string;actor:KanbanActor;now:number;prepare:(state:KanbanState)=>Promise<void>;
 }
 export interface KanbanPointItem {
     context:import('./contracts').KanbanItemContext;
@@ -58,6 +66,8 @@ export interface KanbanModuleOptions {
     suggestions?(board: KanbanBoard, kind: import('./contracts').KanbanSuggestionKind, search: string, limit: number): Promise<import('./contracts').KanbanSuggestion[] | undefined>;
     verifyOutputs?(input: {stage?: 'observe' | 'accept'; board: KanbanBoard; itemId: string; dispatchId?: string; outputs: import('./contracts').KanbanArtifactRef[]}): Promise<boolean>;
     onCommitted?(boardId: string, service: import('./contracts').KanbanService, now: number): Promise<void>;
+    /** Read and message authorization depend only on the board header and selected task. */
+    scopedMessages?:boolean;
     store: KanbanStore;
     /** Trusted identity resolved by the host, never from command payloads. */
     actor: KanbanActor;

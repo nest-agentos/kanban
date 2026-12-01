@@ -36,8 +36,14 @@ it('does not turn denied records into an empty successful page',async()=>{
 });
 it('paginates bounded metadata using a compact revision-bound cursor',async()=>{
     const f=fixture(Array.from({length:51},(_,i)=>record('d-'+String(i).padStart(3,'0'))));f.recordConversations.mockResolvedValue([]);
-    const first=await decisionSnapshot(f.source,'board');expect(first.page.decisionRows).toHaveLength(50);expect(first.page.nextCursor!.length).toBeLessThan(150);
-    const next=await decisionSnapshot(f.source,'board',{cursor:first.page.nextCursor});expect(next.page.decisionRows).toHaveLength(1);
+    const first=await decisionSnapshot(f.source,'board');expect(first.page.decisionRows).toHaveLength(20);expect(first.page.nextCursor!.length).toBeLessThan(150);
+    const next=await decisionSnapshot(f.source,'board',{cursor:first.page.nextCursor});expect(next.page.decisionRows).toHaveLength(20);
+    const last=await decisionSnapshot(f.source,'board',{cursor:next.page.nextCursor});
+    expect(last.page.decisionRows).toHaveLength(11);expect(last.page.nextCursor).toBeUndefined();
+    const max=await decisionSnapshot(f.source,'board',{limit:50});
+    expect(max.page.decisionRows).toHaveLength(50);
+    await expect(decisionSnapshot(f.source,'board',{limit:51})).rejects.toMatchObject({code:'INVALID_DECISION_LIMIT'});
+    await expect(decisionSnapshot(f.source,'board',{limit:21,cursor:first.page.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
     f.records.mockResolvedValueOnce({revision:4,total:51,items:Array.from({length:51},(_,i)=>record('d-'+i))});
     await expect(decisionSnapshot(f.source,'board',{cursor:first.page.nextCursor})).rejects.toMatchObject({code:'CURSOR_STALE'});
 });
@@ -67,8 +73,8 @@ it('rejects malformed conditions before starting any source read',async()=>{
 it('sorts visible decision numbers before pagination and keeps unnumbered drafts first in both directions',async()=>{
     const items=Array.from({length:60},(_,n)=>({...record('id-'+n),number:60-n,title:'Task '+n,createdAt:n,updatedAt:n}));
     const f=fixture(items);f.recordConversations.mockResolvedValue([{id:'draft',boardId:'board',title:'Zulu draft',sessionId:'native',state:'draft',createdAt:0}] as never);
-    const first=(await decisionSnapshot(f.source,'board',{sort:'title-asc',locale:'en'})).page!;
-    const next=(await decisionSnapshot(f.source,'board',{sort:'title-asc',locale:'en',cursor:first.nextCursor})).page!;
+    const first=(await decisionSnapshot(f.source,'board',{sort:'title-asc',locale:'en',limit:50})).page!;
+    const next=(await decisionSnapshot(f.source,'board',{sort:'title-asc',locale:'en',limit:50,cursor:first.nextCursor})).page!;
     const rows=[...first.decisionRows,...next.decisionRows];
     expect(rows[0].kind).toBe('conversation');
     expect(rows.slice(1).map(row=>row.kind==='record'?row.value.number:undefined)).toEqual(Array.from({length:60},(_,n)=>n+1));
@@ -141,8 +147,8 @@ it('orders by progress groups before slicing pages and uses numeric decision ref
     const f=fixture([row('completed',10,'completed'),row('cancelled',12,'cancelled'),row('failed',11,'failed'),
         row('planning',99,'waiting','awaiting-execution'),row('pending-9',9,'running'),row('pending-10',10,'waiting'),...blocked]);
     f.recordConversations.mockResolvedValue([]);
-    const {page:first}=await decisionSnapshot(f.source,'board');
-    const {page:next}=await decisionSnapshot(f.source,'board',{cursor:first!.nextCursor});
+    const {page:first}=await decisionSnapshot(f.source,'board',{limit:50});
+    const {page:next}=await decisionSnapshot(f.source,'board',{limit:50,cursor:first!.nextCursor});
     expect(first!.decisionRows.map(row=>row.value.id)).toEqual(blocked.map(row=>row.id));
     expect(next!.decisionRows.map(row=>row.value.id)).toEqual(['pending-9','pending-10','planning','cancelled','failed','completed']);
 });
@@ -154,8 +160,8 @@ it('sorts segmented IDs across record service pages before slicing the decision 
     f.records.mockImplementation(async (_board,query)=> query?.cursor
         ? {revision:1,total:53,items:[pending[0],...terminal]}
         : {revision:1,total:53,items:pending.slice(1).reverse(),nextCursor:'records-next'});
-    const first=(await decisionSnapshot(f.source,'board')).page!;
-    const second=(await decisionSnapshot(f.source,'board',{cursor:first.nextCursor})).page!;
+    const first=(await decisionSnapshot(f.source,'board',{limit:50})).page!;
+    const second=(await decisionSnapshot(f.source,'board',{limit:50,cursor:first.nextCursor})).page!;
     expect([...first.items,...second.items].map(row=>row.id)).toEqual([...pending,...terminal.reverse()].map(row=>row.id));
     const explicit=(await decisionSnapshot(f.source,'board',{sort:'title-desc'})).page!;
     expect(explicit.items[0].id).toBe('pending-50');

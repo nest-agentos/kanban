@@ -1,10 +1,11 @@
+import {recordProgress} from './record-progress';
 import {kanbanColumnStatus,kanbanTaskType} from './contracts';
 import {attentionCounts,recordAttention} from './attention';
 import {boardControlPhase} from './contracts/board-control';
 import {projectKanbanTask} from './contracts/task-projection';
 import {resolveReference} from './references';
 import {suggestFromState, suggestionPage, validateSuggestionQuery} from './suggestions';
-import {queryRecords} from './project-records';
+import {queryRecords,validateRecordQuery} from './project-records';
 import { randomUUID } from './utils';
 import type { KanbanBoard, KanbanItem, KanbanItemContext, KanbanRequest, KanbanService, KanbanItemQuery, KanbanBoardInput } from './contracts';
 import { KanbanError, type KanbanModuleOptions, type KanbanReadView, type KanbanState } from './ports';
@@ -47,7 +48,29 @@ class KanbanModule implements KanbanService {
         ()=>this.readRecords(boardId,query,false));
     decisionRecords=(boardId:string,query:import('./contracts').KanbanRecordQuery)=>this.guard(this.id(),boardId,'decision.records',
         ()=>this.readRecords(boardId,{...query,kind:'decision',cursor:undefined},true));
+    archiveDecisionPage=(boardId:string,query:Parameters<NonNullable<KanbanService['archiveDecisionPage']>>[1])=>
+        this.guard(this.id(),boardId,'decision.archive.index',()=>this.readDecisionIndex(boardId,{...query,archived:true}));
+    private async readDecisionIndex(boardId:string,query:import('./decision-index').DecisionIndexQuery){
+        identity(boardId);
+        const indexed=await this.options.store.indexedDecisionPage?.(boardId,query);
+        if(!indexed)return;
+        await this.authorize(indexed.board,'read');
+        const page=indexed.page;
+        if(!page.items.some(item=>item.itemIds.length)){
+            return {...page,items:page.items.map(item=>({...item,progress:recordProgress(item,[]),attentionTasks:[]}))};
+        }
+        const view=await this.readView(boardId);
+        requireValue(view.generation===indexed.generation&&view.state.board.revision===page.revision,'CURSOR_STALE');
+        return {...page,items:recordAttention(view.state,view.items,page.items)};
+    }
     private async readRecords(boardId:string,query:import('./contracts').KanbanRecordQuery|undefined,all:boolean) {
+        if(!all&&query?.kind==='decision'&&this.options.store.indexedDecisionPage&&!query.includeArchived&&!query.includeDeleted&&!query.itemId
+            &&!query.search&&!query.resource&&!query.resources?.length){
+            const limit=validateRecordQuery(query);
+            const indexed=await this.readDecisionIndex(boardId,{archived:false,ascending:false,limit,
+                recurring:query.recurring,status:query.status,cursor:query.cursor});
+            if(indexed)return indexed;
+        }
         const view=await this.readView(boardId);
         return structuredClone(queryRecords(view.state,query,recordAttention(view.state,view.items,view.records),all));
     }
@@ -72,7 +95,10 @@ class KanbanModule implements KanbanService {
     };
     read = (boardId: string): Promise<KanbanBoard> => this.guard(this.id(), boardId, 'read',
         async () => structuredClone((await this.readState(boardId)).board));
-    boardGeneration=(boardId:string)=>this.guard(this.id(),boardId,'board.generation',async()=>(await this.readHead(boardId)).generation);
+    boardGeneration=(boardId:string)=>this.guard(this.id(),boardId,'board.generation',async()=>{
+        const head=await this.readHead(boardId);
+        return head.generation?head.generation+':'+head.board.revision:undefined;
+    });
     boardHeader = (boardId:string) => this.guard(this.id(),boardId,'board.header',async()=>{
         const {items:_,...board}=(await this.readHead(boardId)).board;
         return structuredClone(board);
@@ -119,6 +145,26 @@ class KanbanModule implements KanbanService {
         }
         return boards;
     });
+    executeReceipt=async(boardId:string,input:KanbanRequest):Promise<void>=>{
+        const command=input.command,append=this.options.store.appendMessage;
+        if(!this.options.scopedMessages||!append||command.type!=='message'||!Array.isArray(command.recipientSessionIds)||command.recipientSessionIds.length){
+            await this.execute(boardId,input);
+            return;
+        }
+        const request={...structuredClone(input),command:structuredClone(command)};
+        const revision=await this.guard(request.operationId,boardId,'execute:message.receipt',async()=>{
+            identity(boardId);identity(request.operationId);
+            const operation=this.commandUpdate(boardId,request);
+            const committed=await append.call(this.options.store,{boardId,request,fingerprint:operation.fingerprint,actor:this.actor,now:this.now(),
+                prepare:async state=>{
+                    await this.authorize(state.board,'read');
+                    await operation.prepare(state);
+                }});
+            if(committed!==undefined)await this.publishNotifications(boardId,request.operationId);
+            return committed;
+        });
+        if(revision===undefined)await this.execute(boardId,request);
+    };
     execute = (boardId: string, input: KanbanRequest): Promise<KanbanBoard> => this.guard(input.operationId, boardId, `execute:${input.command.type}`, async () => {
         const request = structuredClone(input); identity(request.operationId);
         if(this.options.store.updatePrepared){

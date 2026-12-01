@@ -86,9 +86,7 @@ export function reduce(state: KanbanState, command: KanbanCommand, actor: Kanban
         participant(list, command.sessionId, command.agentId, command.role, command.subscribed, now);
         if (item) item.revision++;
     } else if (command.type === 'message') {
-        text(command.message); command.recipientSessionIds.forEach(identity);
-        if (command.itemId) itemFor(board, command.itemId);
-        requireValue(command.recipientSessionIds.every(id => related(board).includes(id)), 'UNKNOWN_RECIPIENT');
+        validateMessage(board,command);
     } else transition(state, itemFor(board, command.itemId), command, actor, now, token);
     numberEntities(state); refreshReady(state);
     board.revision++;
@@ -157,13 +155,35 @@ function itemFor(board: KanbanBoard, id: string): KanbanItem {
 export function related(board: KanbanBoard): string[] {
     return [...new Set([...board.participants, ...board.items.flatMap(i => i.participants)].map(p => p.sessionId))];
 }
+type MessageCommand=Extract<KanbanCommand,{type:'message'}>;
+
+function validateMessage(board:KanbanBoard,command:MessageCommand):void {
+    text(command.message);
+    command.recipientSessionIds.forEach(identity);
+    if(command.itemId)itemFor(board,command.itemId);
+    if(command.recipientSessionIds.length){
+        const recipients=new Set(related(board));
+        requireValue(command.recipientSessionIds.every(id=>recipients.has(id)),'UNKNOWN_RECIPIENT');
+    }
+}
+
+export function scopedMessage(state:KanbanState,command:MessageCommand,actor:KanbanActor,operationId:string,now:number):KanbanEvent {
+    requireValue(state.board.deletedAt===undefined,'BOARD_DELETED');
+    const target=state.board.items[0];
+    requireValue(target?.deletedAt===undefined,'ITEM_DELETED');
+    validateMessage(state.board,command);
+    return append(state,actor,operationId,now,'message',command.itemId,{message:command.message},command.recipientSessionIds);
+}
+
 function append(state: KanbanState, actor: KanbanActor, operationId: string, at: number, kind: string,
-    itemId?: string, data: KanbanEvent['data'] = {}, recipients?: string[]): void {
+    itemId?: string, data: KanbanEvent['data'] = {}, recipients?: string[]): KanbanEvent {
     const archived = state.archiveWrites?.flatMap(write => write.value?.item.participants ?? []) ?? [];
     const members = [...archived, ...state.board.participants, ...state.board.items.filter(i => i.id === itemId).flatMap(i => i.participants)];
     const item=state.board.items.find(row=>row.id===itemId)??state.archiveIndex?.find(row=>row.id===itemId);
-    state.events.push({...(item?{taskType:kanbanTaskType(item)}:{}), sequence: ++state.sequence, boardId: state.board.id, itemId, operationId, at, kind, actor,
-        recipients: [...new Set(recipients ?? members.filter(p => p.subscribed).map(p => p.sessionId))], data });
+    const event:KanbanEvent={...(item?{taskType:kanbanTaskType(item)}:{}), sequence: ++state.sequence, boardId: state.board.id, itemId, operationId, at, kind, actor,
+        recipients:[...new Set(recipients??members.filter(p=>p.subscribed).map(p=>p.sessionId))],data};
+    state.events.push(event);
+    return event;
 }
 function scan(state: KanbanState, actor: KanbanActor, operationId: string, now: number): void {
     const prior=new Set(state.escalations);

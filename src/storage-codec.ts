@@ -18,7 +18,7 @@ interface Manifest {
     recordIndex:KanbanReadView['records'];
 }
 interface LegacyManifest extends Omit<Manifest,'state'|'boardId'> {layout:2;state:KanbanState;itemIds:string[];recordIds:string[]}
-export interface BoardHead {layout:3; board:KanbanBoard; sequence:number; generation:string}
+export interface BoardHead {layout:3; board:KanbanBoard; sequence:number; generation:string; messageIdleUntil?:number|null}
 interface BodyRef {body: 'kanban-body/v1'; sha256: string; bytes: number}
 export interface StoredBoard {raw:string|null;marker?:string;head?:BoardHead;manifest?:Manifest;generation?:string;rows:Record<string,string>}
 export const boardKey = (id: string): string => `board/${encodeURIComponent(id)}`;
@@ -37,9 +37,9 @@ export function requireHead(raw:string):BoardHead {
     return head;
 }
 
-export function encodeBoardHead(state:KanbanState,generation:string):string {
+export function encodeBoardHead(state:KanbanState,generation:string,messageIdleUntil?:number|null):string {
     const {items:_,...board}=state.board;
-    return JSON.stringify({layout:3,board:{...board,items:[]},sequence:state.sequence,generation});
+    return JSON.stringify({layout:3,board:{...board,items:[]},sequence:state.sequence,generation,messageIdleUntil});
 }
 
 export function boardSnapshot(marker:string|null,view:string|null):Pick<StoredBoard,'raw'|'marker'|'head'|'manifest'> {

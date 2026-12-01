@@ -146,17 +146,21 @@ function supersede(state: KanbanState, record: KanbanProjectRecord, now: number)
     requireValue(previous?.kind === 'decision' && previous.status === 'confirmed', 'SUPERSEDED_RECORD_CHANGED');
     previous.status = 'superseded'; previous.supersededBy = record.id; previous.revision++; previous.updatedAt = now;
 }
-export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary), all=false): KanbanRecordPage {
-    const {cursor, ...filter} = query, limit = query.limit ?? 50;
+export function validateRecordQuery(query:KanbanRecordQuery):number {
+    const limit=query.limit??50;
     requireValue(Number.isSafeInteger(limit) && limit > 0 && limit <= 200, 'INVALID_LIMIT');
     if (query.kind) requireValue(['log', 'decision'].includes(query.kind), 'INVALID_RECORD_KIND');
     requireValue(query.recurring === undefined || typeof query.recurring === 'boolean', 'INVALID_RECORD_QUERY');
     requireValue(query.search === undefined || typeof query.search === 'string' && query.search.length <= 256, 'INVALID_RECORD_QUERY');
-    const search = query.search?.trim().toLowerCase();
     if (query.itemId !== undefined) identity(query.itemId);
     if (query.resource !== undefined) validateRecordReferences([query.resource]);
     validateRecordReferences(query.resources);
     if (query.status) requireValue(['draft', 'confirmed', 'rejected', 'superseded', 'cancelling', 'cancelled'].includes(query.status), 'INVALID_RECORD_STATUS');
+    return limit;
+}
+
+export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary), all=false): KanbanRecordPage {
+    const {cursor,...filter}=query,limit=validateRecordQuery(query),search=query.search?.trim().toLowerCase();
     const digest = sha256HexSync(JSON.stringify(filter)); let offset = 0;
     if (cursor) {
         let decoded; try {decoded = JSON.parse(decodeURIComponent(cursor));} catch {requireValue(false, 'INVALID_CURSOR');}

@@ -13,7 +13,7 @@ export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow
         const group=decisionGroup(left);
         const otherGroup=decisionGroup(right);
         if(group!==otherGroup)return group-otherGroup;
-        const order=compareSegmentedIdentifiers(identifier(left)||left.value.id,identifier(right)||right.value.id,collator);
+        const order=compareDecisionIdentifier(left,right,collator);
         const unnumbered=Number(left.kind==='conversation')-Number(right.kind==='conversation');
         return unnumbered||(group===5?-order:order)||stableOrder(left,right);
     }
@@ -34,6 +34,12 @@ export function compareDecisionRows(left:DecisionTableRow,right:DecisionTableRow
         attention:sort==='attention'?decisionRowPriority(left)-decisionRowPriority(right)||activity:0,
     };
     return orders[sort]||stableOrder(left,right);
+}
+
+function compareDecisionIdentifier(left:DecisionTableRow,right:DecisionTableRow,collator:Intl.Collator):number {
+    if(left.kind==='record'&&right.kind==='record'&&Number.isSafeInteger(left.value.number)&&Number.isSafeInteger(right.value.number))
+        return left.value.number!-right.value.number!;
+    return compareSegmentedIdentifiers(identifier(left)||left.value.id,identifier(right)||right.value.id,collator);
 }
 
 function decisionGroup(row:DecisionTableRow):number {

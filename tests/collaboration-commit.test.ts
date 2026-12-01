@@ -26,13 +26,13 @@ it('recovers an ACK failure through the original outbox without publishing the d
     expect(execute).toHaveBeenCalledOnce();expect(deliver.mock.calls.map(row=>row[0])).toEqual(['collaboration','collaboration']);expect(await reopened.get('collaboration-commit:collaboration')).toMatchObject({phase:'delivered'});
 });
 it('replays a frozen command without rereading the board or rewriting its preparation',async()=>{
-    const f=await fixture(),read=vi.spyOn(f.service,'read'),execute=vi.spyOn(f.service,'execute'),update=vi.spyOn(f.journal,'update');
+    const f=await fixture(),read=vi.spyOn(f.service,'read'),header=vi.spyOn(f.service,'boardHeader'),execute=vi.spyOn(f.service,'execute'),update=vi.spyOn(f.journal,'update');
     execute.mockRejectedValueOnce(new Error('Receipt unavailable'));
     await expect(journalCommand(f.journal,f.service,'b',f.input.commandKey,f.input.command)).rejects.toThrow('Receipt unavailable');
-    expect(read).toHaveBeenCalledOnce();
+    expect(header).toHaveBeenCalledOnce();expect(read).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledOnce();
     await journalCommand(f.journal,f.service,'b',f.input.commandKey,f.input.command);
-    expect(read).toHaveBeenCalledOnce();
+    expect(header).toHaveBeenCalledOnce();expect(read).not.toHaveBeenCalled();
     expect(update).toHaveBeenCalledTimes(2);
     expect(execute.mock.calls[0]).toEqual(execute.mock.calls[1]);
 });

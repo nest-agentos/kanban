@@ -67,7 +67,7 @@ export {kanbanColumnStatus,kanbanAttentionRank,kanbanTaskListViews,kanbanTaskLis
 
 export type {KanbanDecisionRow,KanbanDecisionPage,KanbanDecisionSnapshot,KanbanDecisionQuery,DecisionSort} from './decision-page';
 export type {KanbanBatchVerificationState,KanbanVerificationWaiver,KanbanVerificationWaiverRequest,KanbanVerificationCaseResult, KanbanVerificationStatus,KanbanBatchVerificationEntry,KanbanVerificationBatch,KanbanVerificationBatchItem,KanbanBatchVerificationPage,KanbanProjectVerificationTask} from './batch-verification';
-export {DEFAULT_DECISION_SORT,decisionSorts} from './decision-page';
+export {DEFAULT_DECISION_SORT,DEFAULT_DECISION_PAGE_SIZE,MAX_DECISION_PAGE_SIZE,decisionSorts} from './decision-page';
 export {decisionRowState,decisionRowPriority} from './decision-row-state';
 export {decisionSort,compareDecisionRows} from './decision-sort';
 
