@@ -59,5 +59,6 @@ export interface KanbanBatchVerificationPage {
     projectTasks?: KanbanProjectVerificationTask[];
     before?: string;
     automaticRepair: boolean;
+    timeoutSeconds?: number;
     canWaive?: boolean;
 }
