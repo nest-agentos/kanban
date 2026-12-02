@@ -5,7 +5,7 @@ import {boardControlPhase} from './contracts/board-control';
 import {projectKanbanTask} from './contracts/task-projection';
 import {resolveReference} from './references';
 import {suggestFromState, suggestionPage, validateSuggestionQuery} from './suggestions';
-import {queryRecords,validateRecordQuery} from './project-records';
+import {decisionCandidates,queryRecords,validateRecordQuery} from './project-records';
 import { randomUUID } from './utils';
 import type { KanbanBoard, KanbanItem, KanbanItemContext, KanbanRequest, KanbanService, KanbanItemQuery, KanbanBoardInput } from './contracts';
 import { KanbanError, type KanbanModuleOptions, type KanbanReadView, type KanbanState } from './ports';
@@ -45,9 +45,12 @@ class KanbanModule implements KanbanService {
         return suggestionPage(state.board.revision, [...rows, ...known], snapshot);
     });
     records=(boardId:string,query?:import('./contracts').KanbanRecordQuery)=>this.guard(this.id(),boardId,'records',
-        ()=>this.readRecords(boardId,query,false));
-    decisionRecords=(boardId:string,query:import('./contracts').KanbanRecordQuery)=>this.guard(this.id(),boardId,'decision.records',
-        ()=>this.readRecords(boardId,{...query,kind:'decision',cursor:undefined},true));
+        ()=>this.readRecords(boardId,query));
+    decisionRecords=(boardId:string,query:import('./contracts').KanbanDecisionRecordQuery)=>this.guard(this.id(),boardId,'decision.records',async()=>{
+        const view=await this.readView(boardId),candidates=decisionCandidates(view.records,query);
+        const items=recordAttention(view.state,view.items,candidates);
+        return structuredClone({revision:view.state.board.revision,total:items.length,items});
+    });
     archiveDecisionPage=(boardId:string,query:Parameters<NonNullable<KanbanService['archiveDecisionPage']>>[1])=>
         this.guard(this.id(),boardId,'decision.archive.index',()=>this.readDecisionIndex(boardId,{...query,archived:true}));
     private async readDecisionIndex(boardId:string,query:import('./decision-index').DecisionIndexQuery){
@@ -63,8 +66,8 @@ class KanbanModule implements KanbanService {
         requireValue(view.generation===indexed.generation&&view.state.board.revision===page.revision,'CURSOR_STALE');
         return {...page,items:recordAttention(view.state,view.items,page.items)};
     }
-    private async readRecords(boardId:string,query:import('./contracts').KanbanRecordQuery|undefined,all:boolean) {
-        if(!all&&query?.kind==='decision'&&this.options.store.indexedDecisionPage&&!query.includeArchived&&!query.includeDeleted&&!query.itemId
+    private async readRecords(boardId:string,query?:import('./contracts').KanbanRecordQuery) {
+        if(query?.kind==='decision'&&this.options.store.indexedDecisionPage&&!query.includeArchived&&!query.includeDeleted&&!query.itemId
             &&!query.search&&!query.resource&&!query.resources?.length){
             const limit=validateRecordQuery(query);
             const indexed=await this.readDecisionIndex(boardId,{archived:false,ascending:false,limit,
@@ -72,7 +75,8 @@ class KanbanModule implements KanbanService {
             if(indexed)return indexed;
         }
         const view=await this.readView(boardId);
-        return structuredClone(queryRecords(view.state,query,recordAttention(view.state,view.items,view.records),all));
+        const page=queryRecords(view.state,query,view.records);
+        return structuredClone({...page,items:recordAttention(view.state,view.items,page.items)});
     }
     record = (boardId: string, recordId: string) => this.guard(this.id(), boardId, 'record', async () => {
         identity(boardId);identity(recordId);

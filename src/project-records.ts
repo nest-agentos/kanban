@@ -3,7 +3,9 @@ import {applyRecordRevision} from './record-revision';
 import {validateRecurrence} from './recurrence-validation';
 import {validateDecisionOptions,validateDecisionPriority} from './decision-options';
 import {sha256HexSync} from './utils';
-import type {KanbanActor, KanbanCommand, KanbanProjectRecord, KanbanRecordPage, KanbanRecordQuery} from './contracts';
+import type {KanbanActor, KanbanCommand, KanbanDecisionRecordQuery, KanbanProjectRecord, KanbanRecordPage, KanbanRecordQuery, KanbanRecordSummary} from './contracts';
+import {DECISION_SEARCH_LIMIT} from './contracts/decision-page';
+import {normalizedTitle} from './contracts/decision-filters';
 import type {KanbanState} from './ports';
 import {identity, requireValue, text} from './rules';
 import {principal, principalKey} from './identity';
@@ -159,8 +161,31 @@ export function validateRecordQuery(query:KanbanRecordQuery):number {
     return limit;
 }
 
-export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary), all=false): KanbanRecordPage {
-    const {cursor,...filter}=query,limit=validateRecordQuery(query),search=query.search?.trim().toLowerCase();
+export function decisionCandidates(summaries:KanbanRecordSummary[],query:KanbanDecisionRecordQuery):KanbanRecordSummary[] {
+    validateRecordQuery(query);
+    requireValue(query.titleSearch===undefined||typeof query.titleSearch==='string'&&query.titleSearch.length<=DECISION_SEARCH_LIMIT,'INVALID_DECISION_QUERY');
+    requireValue(query.archivedOnly===undefined||typeof query.archivedOnly==='boolean','INVALID_DECISION_QUERY');
+    const title=normalizedTitle(query.titleSearch??'');
+    const candidates=matchingRecordSummaries(summaries,{...query,kind:'decision'});
+    if(!title&&!query.archivedOnly)return candidates;
+    return candidates.filter(row=>(!query.archivedOnly||row.archivedAt!==undefined)&&(!title||normalizedTitle(row.title).includes(title)));
+}
+
+function matchingRecordSummaries(summaries:KanbanRecordSummary[],query:KanbanRecordQuery):KanbanRecordSummary[] {
+    const search=query.search?.trim().toLowerCase();
+    const resource=query.resource;
+    const resourceKey=(ref:{system:string;id:string})=>JSON.stringify([ref.system,ref.id]);
+    const resources=query.resources?.length?new Set(query.resources.map(resourceKey)):undefined;
+    return summaries.filter(record=>(query.includeDeleted||record.deletedAt===undefined)&&(query.includeArchived||record.archivedAt===undefined)
+        &&(!query.kind||query.kind===record.kind)&&(query.recurring===undefined||!!record.recurrence===query.recurring)
+        &&(!resource||record.externalRefs?.some(ref=>ref.system===resource.system&&ref.id===resource.id))
+        &&(!resources||record.externalRefs?.some(ref=>resources.has(resourceKey(ref))))
+        &&(!query.itemId||record.itemIds.includes(query.itemId))&&(!query.status||query.status===record.status)
+        &&(!search||`${record.title} ${record.id}`.toLowerCase().includes(search)));
+}
+
+export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, summaries = (state.records ?? []).map(recordSummary)): KanbanRecordPage {
+    const {cursor,...filter}=query,limit=validateRecordQuery(query);
     const digest = sha256HexSync(JSON.stringify(filter)); let offset = 0;
     if (cursor) {
         let decoded; try {decoded = JSON.parse(decodeURIComponent(cursor));} catch {requireValue(false, 'INVALID_CURSOR');}
@@ -169,15 +194,9 @@ export function queryRecords(state: KanbanState, query: KanbanRecordQuery = {}, 
         requireValue(decoded.revision === state.board.revision && decoded.filter === digest, 'CURSOR_STALE');
         offset = decoded.offset; requireValue(Number.isSafeInteger(offset) && offset >= 0, 'INVALID_CURSOR');
     }
-    const matched = summaries.filter(record => (query.includeDeleted || record.deletedAt === undefined) && (query.includeArchived || record.archivedAt===undefined) && (!query.kind || query.kind === record.kind)
-        && (query.recurring === undefined || !!record.recurrence === query.recurring)
-        && (!query.resource || record.externalRefs?.some(ref=>ref.system===query.resource!.system&&ref.id===query.resource!.id))
-        && (!query.resources?.length || record.externalRefs?.some(ref => query.resources!.some(project=>ref.system===project.system&&ref.id===project.id)))
-        && (!query.itemId || record.itemIds.includes(query.itemId)) && (!query.status || query.status === record.status)
-        && (!search || `${record.title} ${record.id}`.toLowerCase().includes(search)))
-        .sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id));
-    const items=all?matched:matched.slice(offset,offset+limit);
-    return {revision: state.board.revision, total: matched.length, items, ...(!all&&offset+limit<matched.length
+    const matched=matchingRecordSummaries(summaries,query).sort((a,b)=>b.createdAt-a.createdAt||a.id.localeCompare(b.id));
+    const items=matched.slice(offset,offset+limit);
+    return {revision: state.board.revision, total: matched.length, items, ...(offset+limit<matched.length
         ? {nextCursor: encodeURIComponent(JSON.stringify({revision: state.board.revision, filter: digest, offset: offset + limit}))} : {})};
 }
 

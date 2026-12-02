@@ -6,6 +6,19 @@ const closes:Array<()=>Promise<void>>=[];afterEach(async()=>{for(const close of 
 async function fixture(){const {manager}=await createVFS({rootBackend:new MemoryBackend()});closes.push(()=>manager.dispose());const journal=new KanbanAutomationJournal(await manager.openFileSystem('/'));await journal.open();
  const port={prepare:vi.fn(async()=>({private:'HOST_BINDING'})),start:vi.fn(async()=>({sessionId:'native',resourceId:'/native/original'})),advance:vi.fn(async()=>({state:'clarifying' as const})),watch:vi.fn(async()=>vi.fn(async()=>{})),close:vi.fn(async()=>{})};
  const options={journal,service:{read:vi.fn(async()=>({id:'board'}))} as any,port,log:vi.fn()};return {options,journal,port};}
+it('authorizes conversation lookup through board metadata without hydrating record bodies',async()=>{
+ const f=await fixture(),runtime=createRecordConversations(f.options);
+ closes.push(()=>runtime.quiesce());
+ await runtime.startRecordConversation('board',{operationId:'conversation'});
+ f.options.service.read.mockClear();
+ f.options.service.boardHeader=vi.fn(async()=>({id:'board'}));
+ expect(await runtime.recordConversations('board')).toHaveLength(1);
+ expect(f.options.service.boardHeader).toHaveBeenCalledWith('board');
+ expect(f.options.service.read).not.toHaveBeenCalled();
+ f.options.service.boardHeader.mockRejectedValueOnce(Object.assign(Error('Denied'),{code:'FORBIDDEN'}));
+ await expect(runtime.recordConversations('board')).rejects.toMatchObject({code:'FORBIDDEN'});
+ expect(f.options.service.read).not.toHaveBeenCalled();
+});
 it('freezes creation identity, returns only public metadata and never duplicates a native session on retry',async()=>{
  const f=await fixture(),runtime=createRecordConversations(f.options);closes.push(()=>runtime.quiesce());
  const recurrence={state:'active' as const,firstAt:Date.now()+60000,timeZone:'UTC',cadence:{kind:'interval' as const,milliseconds:60000},trigger:'fixed' as const,maxConcurrency:1};

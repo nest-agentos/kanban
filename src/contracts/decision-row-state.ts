@@ -23,9 +23,9 @@ export function decisionRowState(row:DecisionTableRow):KanbanRecordProgress {
     if(state==='preparing')return {state:'waiting',phase:'preparing',lastActivityAt};
     return {state:'draft',lastActivityAt};
 }
-export function decisionRowPriority(row:DecisionTableRow):number {
+export function decisionRowPriority(row:DecisionTableRow,progress?:KanbanRecordProgress):number {
     if(row.kind==='conversation'&&row.value.attentionDismissal?.fingerprint===conversationAttentionFingerprint(row.value))return 1;
     if(row.kind==='record'&&row.value.archivedAt!==undefined)return 2;
     if(row.kind==='record'&&row.value.attentionDismissal&&row.value.attentionDismissal.fingerprint===recordAttentionFingerprint(row.value,row.conversations??(row.conversation?[row.conversation]:[])))return 1;
-    return ['needs-action','failed','checking'].includes(decisionRowState(row).state)?0:1;
+    return ['needs-action','failed','checking'].includes((progress??decisionRowState(row)).state)?0:1;
 }

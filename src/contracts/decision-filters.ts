@@ -16,7 +16,7 @@ export function decisionRecordsQuery(query:KanbanDecisionQuery):KanbanRecordQuer
 
 export async function readDecisionRecords(service: Pick<KanbanClient,'records'|'decisionRecords'>,boardId:string,query:KanbanDecisionQuery) {
     const filter=decisionRecordsQuery(query);
-    if(service.decisionRecords)return service.decisionRecords(boardId,filter);
+    if(service.decisionRecords)return service.decisionRecords(boardId,{...filter,titleSearch:query.search,archivedOnly:query.archived});
     const first=await service.records(boardId,filter);
     if(!first.nextCursor)return first;
     const items=[...first.items],ids=new Set(items.map(row=>row.id)),cursors=new Set<string>();
@@ -54,17 +54,20 @@ export function decisionRows(records:KanbanRecordSummary[],conversations:KanbanR
     }),...drafts.map(value=>({kind:'conversation' as const,value}))];
 }
 
-function normalizedTitle(value:string):string {return value.normalize('NFKC').trim().toLowerCase();}
+export function normalizedTitle(value:string):string {return value.normalize('NFKC').trim().toLowerCase();}
 
 export function decisionPageFilter(rows:KanbanDecisionRow[],query:KanbanDecisionQuery) {
     const search=normalizedTitle(query.search??'');
-    if(search)rows=rows.filter(row=>normalizedTitle(row.value.title??'').includes(search));
-    const attention=new Set(rows.filter(row=>decisionRowPriority(row)===0));
     const states=new Set(query.states);
-    const byState=rows.filter(row=>{
-        const state=decisionRowState(row).state;
-        return !states.size||states.has(state)||(states.has('attention')&&attention.has(row));
-    });
-    const needsAttention=byState.filter(row=>attention.has(row));
-    return {attentionTotal:needsAttention.length,visible:query.attentionOnly?needsAttention:byState};
+    const visible:KanbanDecisionRow[]=[];
+    let attentionTotal=0;
+    for(const row of rows){
+        if(search&&!normalizedTitle(row.value.title??'').includes(search))continue;
+        const state=states.size?decisionRowState(row):undefined;
+        const attention=decisionRowPriority(row,state)===0;
+        if(state&&!states.has(state.state)&&!(states.has('attention')&&attention))continue;
+        if(attention)attentionTotal++;
+        if(!query.attentionOnly||attention)visible.push(row);
+    }
+    return {attentionTotal,visible};
 }

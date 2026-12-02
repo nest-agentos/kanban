@@ -64,7 +64,7 @@ function forwardCore(service: CoreHandle, track: <T>(run: () => Promise<T>) => P
         suggest: (id, query) => track(() => service.suggest(id, query)),
         ...(service.archiveDecisionPage&&{archiveDecisionPage:(board:string,query:Parameters<NonNullable<CoreHandle['archiveDecisionPage']>>[1])=>
             track(()=>service.archiveDecisionPage!(board,query))}),
-        ...(service.decisionRecords&&{decisionRecords:(id:string,query:import('./contracts').KanbanRecordQuery)=>track(()=>service.decisionRecords!(id,query))}),
+        ...(service.decisionRecords&&{decisionRecords:(id:string,query:import('./contracts').KanbanDecisionRecordQuery)=>track(()=>service.decisionRecords!(id,query))}),
         records: (id, query) => track(() => service.records(id, query)),
         record: (id, record) => track(() => service.record(id, record)),
         currentPrincipal: () => track(() => service.currentPrincipal()),

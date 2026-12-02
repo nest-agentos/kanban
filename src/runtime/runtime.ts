@@ -61,8 +61,9 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
     const archival=recordArchival(service,journal,options.log??(()=>{}),board=>client.records(board,{kind:'decision',includeArchived:true,limit:200}));
     const automation=options.automation?createKanbanAutomation({...options.automation,...context,
         directory:directory+'/automation',log:options.log??(()=>{})}):undefined;
-    const projectRecords=async(board:string,raw:import('../contracts').KanbanRecordPage)=>{
-        let page=await withRecordProgress(raw,board,journal,options.prepareRecordReads?.(service)??(options.createService?service:recordReadSource(service,options)));
+    const recordReads=()=>options.prepareRecordReads?.(service)??(options.createService?service:recordReadSource(service,options));
+    const projectRecords=async(board:string,raw:import('../contracts').KanbanRecordPage,reads=recordReads())=>{
+        let page=await withRecordProgress(raw,board,journal,reads);
         for(const extension of extensions)if(extension.projectRecords)page=await extension.projectRecords(board,page);
         return withRecordAttention(page,board,journal);
     };
@@ -85,11 +86,11 @@ function assembleRuntime(options:KanbanRuntimeOptions,context:KanbanRuntimeConte
             const page=await service.archiveDecisionPage!(board,query);
             return page?projectRecords(board,page):undefined;
         }}),
-        ...(service.decisionRecords&&{decisionRecords:async(board:string,query:import('../contracts').KanbanRecordQuery)=>{
+        ...(service.decisionRecords&&{decisionRecords:async(board:string,query:import('../contracts').KanbanDecisionRecordQuery)=>{
             const snapshot=await service.decisionRecords!(board,query);
-            const items:typeof snapshot.items=[];
+            const items:typeof snapshot.items=[],reads=recordReads();
             for(let offset=0;offset<snapshot.items.length;offset+=200){
-                const page=await projectRecords(board,{...snapshot,items:snapshot.items.slice(offset,offset+200)});
+                const page=await projectRecords(board,{...snapshot,items:snapshot.items.slice(offset,offset+200)},reads);
                 items.push(...page.items);
             }
             return {...snapshot,items};

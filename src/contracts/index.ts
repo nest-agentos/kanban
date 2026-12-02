@@ -15,7 +15,7 @@ export type {KanbanTaskSnapshot,KanbanTaskSnapshotOptions,KanbanPreparedTask,Kan
 export type {KanbanActor, KanbanEstimate, KanbanPolicy, KanbanParticipant, KanbanAssignment, KanbanItem, KanbanBoard, KanbanEvent, KanbanCommand, KanbanRequest, KanbanBoardSummary, KanbanBoardHeader, KanbanItemContext, KanbanService, KanbanBoardInput} from './contracts';
 export type {KanbanSuggestionKind, KanbanSuggestionQuery, KanbanSuggestion, KanbanSuggestionPage} from './suggestions';
 export type {KanbanSourceRef, KanbanDiscoveryChange, KanbanDiscoveryBatch} from './source';
-export type {KanbanDecisionDependency, KanbanText, KanbanAmendment, KanbanProjectRecord, KanbanRecordActivity, KanbanRecordParticipationTarget, KanbanRecordProgress, KanbanRecordInput, KanbanRecordSummary, KanbanRecordQuery, KanbanRecordPage} from './context';
+export type {KanbanDecisionDependency, KanbanText, KanbanAmendment, KanbanProjectRecord, KanbanRecordActivity, KanbanRecordParticipationTarget, KanbanRecordProgress, KanbanRecordInput, KanbanRecordSummary, KanbanRecordQuery, KanbanDecisionRecordQuery, KanbanRecordPage} from './context';
 export type {KanbanRecurrence,KanbanRecurrenceFence,KanbanRecurrenceReservation} from './recurrence';
 export type {KanbanArtifactRef, KanbanWorkDefinition, KanbanWorkPlan, KanbanPublishedPlan, KanbanDispatch, KanbanWorkflowState, KanbanWorkflowCommand} from './workflow';
 

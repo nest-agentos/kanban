@@ -3,6 +3,7 @@ import {createVFS,MemoryBackend} from '@nestos/vfs-core';
 import * as publicAPI from '../src/runtime';
 import {createKanbanRuntime,type KanbanRuntime,type KanbanExecutionAdapter,type KanbanExecutionIntent,type KanbanExecutionHandle,type KanbanExecutionReceipt} from '../src/runtime';
 import type {KanbanCommand} from '../src/contracts';
+import {SeqKanbanStore} from '../src/storage';
 const closes:Array<()=>Promise<void>>=[];
 afterEach(async()=>{for(const close of closes.splice(0).reverse())await close();vi.restoreAllMocks();});
 it('exposes plugin operations through the standalone runtime without application or Kernel dependencies',async()=>{
@@ -115,4 +116,30 @@ it('provides a composed read through the public authorized runtime without expos
  expect(snapshot.page).toMatchObject({decisionRows:[],attentionTotal:0});expect(snapshot.boards).toEqual(expect.arrayContaining([expect.objectContaining({id:'board'})]));
  expect(f.options.authorize).toHaveBeenCalled();expect(snapshot.resources).toBeUndefined();
  expect(f.diagnostic).toHaveBeenCalledWith(expect.objectContaining({stage:'decision.snapshot',result:'success'}));
+});
+
+it('reads execution facts only for summaries matching title, project and archive scope',async()=>{
+ const {manager}=await createVFS({rootBackend:new MemoryBackend()});
+ closes.push(()=>manager.dispose());
+ const fs=await manager.openFileSystem('/'),actor={kind:'human' as const,id:'owner'},log=vi.fn();
+ const service=await createKanbanRuntime({fs,actor,authorize:async()=>{},log});
+ closes.push(()=>service.dispose());
+ await service.create({id:'board',title:'Work',scope:{kind:'system'},members:[{...actor,responsibility:'Review',roles:['coordinator','reviewer']}]});
+ const project=(id:string)=>({system:'project',id});
+ const store=await SeqKanbanStore.open(fs);
+ await store.update('board','seed','seed',current=>({...current!,records:Array.from({length:1000},(_,index)=>({
+  id:'decision-'+index,kind:'decision',title:index<6?'Ｎｅｅｄｌｅ '+index:'Other '+index,
+  content:'Archived body',itemIds:[],sources:[],externalRefs:[project(index===5?'other':'selected')],
+  author:actor,origin:'manual',revision:1,status:'confirmed',createdAt:index,updatedAt:index,
+  ...(index!==4?{archivedAt:1001}:{}),
+ }))}));
+ log.mockClear();
+ const query={search:' needle ',resources:[project('selected')],archived:true,states:['waiting' as const],limit:2};
+ const first=(await service.decisionSnapshot!('board',{...query,sections:['page','catalog']})).page!;
+ const next=(await service.decisionSnapshot!('board',{...query,sections:['page'],cursor:first.nextCursor})).page!;
+ expect(first.total).toBe(4);
+ expect([...first.items,...next.items].map(row=>row.id)).toEqual(['decision-0','decision-1','decision-2','decision-3']);
+ const counts=log.mock.calls.flatMap(([event])=>event.stage==='record.progress.read'?[event.count]:[]);
+ expect(counts).toEqual([4,4]);
+ expect((await service.decisionSnapshot!('board',{...query,search:'decision-0'})).page?.total).toBe(0);
 });

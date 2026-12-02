@@ -71,31 +71,49 @@ function composeIndexedPage(page:KanbanRecordPage,conversations:KanbanRecordConv
 }
 
 function composePage(records:Awaited<ReturnType<KanbanClient['records']>>,conversations:KanbanRecordConversation[],boardId:string,query:KanbanDecisionQuery,resources?:KanbanRecordResource[],conversationCode?:string) {
-    const rows=composeRows(records.items,conversations,query);
+    const {attentionTotal,visible}=decisionPageFilter(composeRows(records.items,conversations,query),query);
     const sort=query.sort??DEFAULT_DECISION_SORT;
     let collator: Intl.Collator|undefined;
     try{collator=query.locale?new Intl.Collator(query.locale,{numeric:true,sensitivity:'base'}):undefined;}catch{throw new KanbanError('INVALID_DECISION_LOCALE');}
-    rows.sort((a,b)=>compareDecisionRows(a,b,sort,row=>projectLabel(row,resources),collator));
-    const {attentionTotal,visible}=decisionPageFilter(rows,query);
+    const labels=sort.startsWith('project-')?projectLabels(visible,resources):undefined;
+    visible.sort((a,b)=>compareDecisionRows(a,b,sort,labels,collator));
     const limit=query.limit??DEFAULT_DECISION_PAGE_SIZE;
-    const scope={boardId,limit,recurring:query.recurring??false,locale:query.locale??null,resource:query.resource??null,search:query.search??'',resources:query.resources??[],states:query.states??[],includeArchived:!!query.includeArchived,sort,attentionOnly:!!query.attentionOnly,archived:!!query.archived,revision:records.revision,
-        rows:rows.map(row=>[row.kind,row.value.id,decisionRowState(row).state,row.value.createdAt,decisionRowState(row).lastActivityAt,row.kind==='record'?row.value.archivedAt:null]),projects:sort.startsWith('project-')?rows.map(row=>projectLabel(row,resources)):undefined};
-    const fingerprint=sha256HexSync(JSON.stringify(scope)),offset=cursorOffset(query.cursor,fingerprint);
+    const fingerprint=query.cursor||visible.length>limit?decisionFingerprint(boardId,query,records.revision,visible,labels):undefined;
+    const offset=cursorOffset(query.cursor,fingerprint);
     const decisionRows=visible.slice(offset,offset+limit),items=decisionRows.flatMap(row=>row.kind==='record'?[row.value]:[]);
     return {revision:records.revision,total:visible.length,items,decisionRows,attentionTotal,conversationCode,
         conversationSignature:conversationCode?undefined:sha256HexSync(JSON.stringify(conversations)),
         ...(offset+limit<visible.length?{nextCursor:JSON.stringify({fingerprint,offset:offset+limit})}:{})};
 }
-function cursorOffset(cursor:string|undefined,fingerprint:string):number {
+function decisionFingerprint(boardId:string,query:KanbanDecisionQuery,revision:number,rows:KanbanDecisionRow[],label?:(row:KanbanDecisionRow)=>string) {
+    const order=rows.map(row=>{
+        const {state,lastActivityAt}=decisionRowState(row);
+        return [row.kind,row.value.id,state,row.value.createdAt,lastActivityAt,row.kind==='record'?row.value.archivedAt:null,label?.(row)];
+    });
+    const {limit,locale,resource,search,resources,states,sort,includeArchived,attentionOnly,archived,recurring}=query;
+    const scope=[boardId,limit??DEFAULT_DECISION_PAGE_SIZE,locale??null,resource??null,search??'',resources??[],states??[],
+        sort??DEFAULT_DECISION_SORT,!!includeArchived,!!attentionOnly,!!archived,!!recurring,revision,order];
+    return sha256HexSync(JSON.stringify(scope));
+}
+function cursorOffset(cursor:string|undefined,fingerprint:string|undefined):number {
     if(!cursor)return 0;
     let saved;try{saved=JSON.parse(cursor);}catch{throw new KanbanError('CURSOR_STALE');}
     if(!saved||saved.fingerprint!==fingerprint||!Number.isSafeInteger(saved.offset)||saved.offset<0)throw new KanbanError('CURSOR_STALE');
     return saved.offset;
 }
-function sameResource(left:{system:string;id:string},right:{system:string;id:string}):boolean{return left.system===right.system&&left.id===right.id;}
-function projectLabel(row:KanbanDecisionRow,resources:KanbanRecordResource[]=[]):string {
+const referenceKey=({system,id}:{system:string;id:string})=>JSON.stringify([system,id]);
+function projectLabels(rows:KanbanDecisionRow[],resources:KanbanRecordResource[]=[]):(row:KanbanDecisionRow)=>string {
+    const catalog=new Map<string,string>();
+    for(const {reference,label} of resources){
+        const key=referenceKey(reference);
+        if(!catalog.has(key))catalog.set(key,label);
+    }
+    const labels=new Map(rows.map(row=>[row,projectLabel(row,catalog)]));
+    return row=>labels.get(row)??'';
+}
+function projectLabel(row:KanbanDecisionRow,catalog:Map<string,string>):string {
     const references=row.kind==='record'?row.value.externalRefs??[]:row.value.resources??[];
-    const primary=row.kind==='conversation'?row.value.primaryResource:undefined;
-    const ordered=primary?[...references].sort((a,b)=>Number(sameResource(b,primary))-Number(sameResource(a,primary))):references;
-    return [...new Set(ordered.map(ref=>resources.find(item=>sameResource(item.reference,ref))?.label).filter((label):label is string=>!!label))].join('、');
+    const keys=references.map(referenceKey),primary=row.kind==='conversation'&&row.value.primaryResource?referenceKey(row.value.primaryResource):undefined;
+    if(primary&&keys.includes(primary))keys.unshift(primary);
+    return [...new Set(keys.map(key=>catalog.get(key)).filter((label):label is string=>!!label))].join('、');
 }
